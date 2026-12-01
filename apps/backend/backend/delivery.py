@@ -78,7 +78,11 @@ def parse_notification(body: bytes) -> UUID:
     if len(body) > 128:
         raise ValueError("Invalid notification")
     value = json.loads(body)
-    if not isinstance(value, dict) or set(value) != {"event_id"}:
+    if (
+        not isinstance(value, dict)
+        or set(value) != {"event_id"}
+        or not isinstance(value["event_id"], str)
+    ):
         raise ValueError("Invalid notification")
     return UUID(value["event_id"])
 

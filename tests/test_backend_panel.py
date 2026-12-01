@@ -1,4 +1,6 @@
+import base64
 import hashlib
+import json
 import secrets
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -257,6 +259,21 @@ def test_validation_uses_contract_error(panel, path):
     assert response.status_code == 422
     assert set(response.json()) == {"code", "message"}
     assert response.json()["code"] == "validation_error"
+
+
+@pytest.mark.parametrize("value", [1, None, True, [], {}])
+def test_cursor_rejects_non_string_id_with_contract_error(panel, value):
+    client, _, _ = panel
+    login(panel)
+    cursor = base64.urlsafe_b64encode(
+        json.dumps(
+            {"v": 1, "t": "2026-01-01T00:00:00+00:00", "i": value, "s": None}
+        ).encode()
+    ).decode()
+    response = client.get("/api/submissions", params={"cursor": cursor})
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_error"
+    assert set(response.json()) == {"code", "message"}
 
 
 def test_not_found_and_generic_server_error(panel, monkeypatch):

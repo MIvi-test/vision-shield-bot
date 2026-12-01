@@ -107,9 +107,12 @@ def decode_cursor(cursor: str, status: str | None):
         )
         value = json.loads(raw)
         if (
-            set(value) != {"v", "t", "i", "s"}
+            not isinstance(value, dict)
+            or set(value) != {"v", "t", "i", "s"}
             or value["v"] != 1
             or value["s"] != status
+            or not isinstance(value["i"], str)
+            or not isinstance(value["t"], str)
         ):
             raise ValueError()
         timestamp = datetime.fromisoformat(value["t"])
