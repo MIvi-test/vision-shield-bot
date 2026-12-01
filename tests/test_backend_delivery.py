@@ -1,9 +1,11 @@
 import json
-from unittest.mock import AsyncMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import httpx
 import pytest
+from backend import delivery
 from backend.database import InboxEvent, ReplyOutbox
 from backend.delivery import dispatch_one, notify, parse_notification, queue_name
 from backend.inbox import InboxStore
@@ -97,6 +99,40 @@ async def test_uncertain_or_interrupted_send_is_never_repeated(db_engine):
 def test_rejects_invalid_notification(body):
     with pytest.raises((ValueError, TypeError)):
         parse_notification(body)
+
+
+@pytest.mark.parametrize("value", [1, None, True, [], {}])
+def test_rejects_non_string_event_id(value):
+    with pytest.raises(ValueError):
+        parse_notification(json.dumps({"event_id": value}).encode())
+
+
+@pytest.mark.anyio
+async def test_notifier_rejects_numeric_id_without_requeue(monkeypatch):
+    class StopConsumer(Exception):
+        pass
+
+    engine = Mock()
+    bot = AsyncMock()
+    bot.get_me.return_value = SimpleNamespace(user_id=1001)
+    channel = Mock()
+    channel.basic_get.side_effect = [
+        (SimpleNamespace(delivery_tag=7), None, b'{"event_id":1}'),
+        StopConsumer(),
+    ]
+    connection = Mock(is_open=False)
+    monkeypatch.setattr(delivery, "database_engine", lambda: engine)
+    monkeypatch.setattr(delivery, "create_mock_bot", lambda: bot)
+    monkeypatch.setattr(delivery, "InboxStore", lambda *args: Mock())
+    monkeypatch.setattr(delivery, "connect", lambda queue: (connection, channel))
+
+    with pytest.raises(StopConsumer):
+        await delivery.run("notifier")
+
+    channel.basic_reject.assert_called_once_with(7, requeue=False)
+    channel.basic_ack.assert_not_called()
+    bot.send_message.assert_not_awaited()
+    assert channel.basic_get.call_count == 2
 
 
 def test_queue_is_stable_and_scoped():
