@@ -437,7 +437,8 @@ S1-06 принята и влита в develop. Дополнительно реа
 - `dispatch_one()` блокирует одну неопубликованную запись, публикует только
   внутренний UUID (без текста и MAX-ID), persistent + mandatory. Метка публикации
   сохраняется после confirm. Авария между confirm и commit допускает повтор того же ID.
-- `parse_notification()` проверяет размер, форму JSON и UUID.
+- `parse_notification()` проверяет размер, форму JSON, строковый тип event_id
+  и UUID. Числа, null, массивы и объекты отклоняются как невалидные уведомления.
 - `notify()` берёт конкретный pending-ответ через claim_reply(event_id),
   фиксирует sending перед MAX-запросом, затем sent/unknown. Повторное
   сообщение очереди для sending/unknown/sent не вызывает повторной отправки.
