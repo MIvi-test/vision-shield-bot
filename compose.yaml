@@ -29,7 +29,6 @@ x-backend: &backend
   environment: &backend-environment
     # Generate a URL-safe password as described in docs/operations.md.
     BACKEND_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-vision_shield}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-vision_shield}
-    BACKEND_AMQP_URL: amqp://${RABBITMQ_USER:-vision_shield}:${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}@rabbitmq:5672/%2F
 
 services:
   moderator-ui:
@@ -97,12 +96,46 @@ services:
     configs:
       - source: rabbitmq-resources
         target: /etc/rabbitmq/conf.d/20-resources.conf
+      - source: rabbitmq-plugins
+        target: /etc/rabbitmq/enabled_plugins
     healthcheck:
       test: [CMD, rabbitmq-diagnostics, -q, check_running]
       interval: 10s
       timeout: 10s
       retries: 12
       start_period: 20s
+
+  rabbitmq-init:
+    image: python:3.14-slim-bookworm@sha256:3fe1a0b6c2d6b2ebb572906cdabeca75aeb558c0c17db5ffefbcf8094871c32b
+    command: [python, /rabbitmq/bootstrap.py]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    cpus: 0.25
+    mem_limit: 64m
+    memswap_limit: 64m
+    pids_limit: 32
+    logging: *logging
+    environment:
+      RABBITMQ_ADMIN_USER: ${RABBITMQ_USER:-vision_shield}
+      RABBITMQ_ADMIN_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
+      RABBITMQ_PIPELINE_DISPATCHER_PASSWORD: ${RABBITMQ_PIPELINE_DISPATCHER_PASSWORD:-}
+      RABBITMQ_PIPELINE_FETCH_PASSWORD: ${RABBITMQ_PIPELINE_FETCH_PASSWORD:-}
+      RABBITMQ_PIPELINE_MEDIA_PASSWORD: ${RABBITMQ_PIPELINE_MEDIA_PASSWORD:-}
+      RABBITMQ_PIPELINE_CV_PASSWORD: ${RABBITMQ_PIPELINE_CV_PASSWORD:-}
+      RABBITMQ_PIPELINE_RESULTS_PASSWORD: ${RABBITMQ_PIPELINE_RESULTS_PASSWORD:-}
+    configs:
+      - source: rabbitmq-bootstrap
+        target: /rabbitmq/bootstrap.py
+      - source: rabbitmq-definitions
+        target: /rabbitmq/definitions.json
+      - source: rabbitmq-roles
+        target: /rabbitmq/roles.json
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
 
   max-emulator:
     image: vision-shield-max-emulator:local
@@ -200,12 +233,16 @@ services:
     memswap_limit: 96m
     command: [python, apps/backend/run_delivery.py, dispatcher]
     restart: on-failure
-    environment: *bot-environment
+    environment: &legacy-delivery-environment
+      <<: *bot-environment
+      BACKEND_AMQP_URL: amqp://${RABBITMQ_USER:-vision_shield}:${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}@rabbitmq:5672/%2F
     depends_on:
       migrate:
         condition: service_completed_successfully
       rabbitmq:
         condition: service_healthy
+      rabbitmq-init:
+        condition: service_completed_successfully
       max-emulator:
         condition: service_healthy
 
@@ -217,7 +254,7 @@ services:
     restart: on-failure
     stop_signal: SIGINT
     stop_grace_period: 40s
-    environment: *bot-environment
+    environment: *legacy-delivery-environment
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -235,3 +272,11 @@ volumes:
 configs:
   rabbitmq-resources:
     file: ./infra/rabbitmq/20-resources.conf
+  rabbitmq-plugins:
+    file: ./infra/rabbitmq/enabled_plugins
+  rabbitmq-bootstrap:
+    file: ./infra/rabbitmq/bootstrap.py
+  rabbitmq-definitions:
+    file: ./infra/rabbitmq/definitions.json
+  rabbitmq-roles:
+    file: ./infra/rabbitmq/roles.json

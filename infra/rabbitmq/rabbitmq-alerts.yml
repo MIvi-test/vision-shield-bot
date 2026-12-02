@@ -1,0 +1,38 @@
+groups:
+  - name: rabbitmq-pipeline
+    rules:
+      - alert: RabbitMqPipelineDlqHasMessages
+        expr: rabbitmq_detailed_queue_messages{vhost="pipeline",queue=~".*[.]dlq"} > 0
+        for: 1m
+        annotations:
+          summary: Очередь {{ $labels.queue }} требует ручного разбора.
+      - alert: RabbitMqPipelineBacklog
+        # 80% of 512 / 4 MiB for processing queues and 256 / 2 MiB elsewhere.
+        expr: |
+          rabbitmq_detailed_queue_messages{vhost="pipeline",queue=~".*[.][123]"} >= 410
+          or rabbitmq_detailed_queue_messages_bytes{vhost="pipeline",queue=~".*[.][123]"} >= 3355444
+          or rabbitmq_detailed_queue_messages{vhost="pipeline",queue!~".*[.][123]"} >= 205
+          or rabbitmq_detailed_queue_messages_bytes{vhost="pipeline",queue!~".*[.][123]"} >= 1677722
+        for: 2m
+        annotations:
+          summary: Очередь {{ $labels.queue }} приближается к лимиту.
+      - alert: RabbitMqPipelineProcessingStalled
+        expr: |
+          rabbitmq_detailed_queue_messages{vhost="pipeline",queue=~".*[.]([123]|exhausted)"} > 0
+          unless on (instance, vhost, queue)
+          increase(rabbitmq_detailed_queue_messages_acked_total{vhost="pipeline"}[5m]) > 0
+        for: 5m
+        annotations:
+          summary: Очередь {{ $labels.queue }} накопила сообщения, но обработчики не подтверждают доставки.
+      - alert: RabbitMqResourceAlarm
+        expr: |
+          rabbitmq_alarms_memory_used_watermark > 0
+          or rabbitmq_alarms_free_disk_space_watermark > 0
+          or rabbitmq_alarms_file_descriptor_limit > 0
+        annotations:
+          summary: RabbitMQ сообщает об исчерпании ресурсов.
+      - alert: RabbitMqMetricsUnavailable
+        expr: up{job=~"rabbitmq|rabbitmq-pipeline"} == 0
+        for: 2m
+        annotations:
+          summary: Prometheus не получает метрики RabbitMQ.
