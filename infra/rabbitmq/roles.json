@@ -1,0 +1,37 @@
+{
+  "pipeline-dispatcher": {
+    "read": "^$",
+    "write": "^vision\\.tasks$",
+    "topics": {}
+  },
+  "pipeline-fetch": {
+    "read": "^fetch\\.tasks\\.[123]$",
+    "write": "^vision\\.dead$",
+    "topics": {
+      "vision.dead": "^fetch\\.dead$"
+    }
+  },
+  "pipeline-media": {
+    "read": "^(media\\.tasks\\.[123]|media\\.exhausted)$",
+    "write": "^vision\\.(dead|results)$",
+    "topics": {
+      "vision.dead": "^media\\.dead$",
+      "vision.results": "^media\\.(completed|rejected|failed)$"
+    }
+  },
+  "pipeline-cv": {
+    "read": "^(cv\\.tasks\\.[123]|cv\\.exhausted)$",
+    "write": "^vision\\.(dead|results)$",
+    "topics": {
+      "vision.dead": "^cv\\.dead$",
+      "vision.results": "^cv\\.(completed|failed)$"
+    }
+  },
+  "pipeline-backend-results": {
+    "read": "^backend\\.results\\.[123]$",
+    "write": "^vision\\.dead$",
+    "topics": {
+      "vision.dead": "^backend\\.dead$"
+    }
+  }
+}

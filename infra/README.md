@@ -9,8 +9,9 @@
 База и брокер доступны только внутри сети Compose; HTTP-порты — на loopback.
 Тома БД и брокера сохраняются при `docker compose down`.
 CPU/RAM/PID и ротация логов заданы по [плану ресурсов, §6](../docs/results/capacity-planning.md#6-лимиты-начального-compose).
-`rabbitmq/20-resources.conf` задаёт абсолютный memory watermark брокера
-и подключается как read-only Compose config.
+[Руководство по RabbitMQ](rabbitmq/README.md) объясняет запуск отдельного
+vhost файлового конвейера, маршрут повторов B2, границы прав сервисов и
+порядок разбора DLQ. Конфигурация инициализируется при запуске Compose.
 
 Запуск, настройка кампании, перезапуск и ограничения описаны в
 [operations.md](../docs/operations.md#локальный-compose-s1-03).
@@ -19,8 +20,6 @@ Caddy раздаёт её на loopback-порту `PANEL_PORT` (8080) и про
 к `backend:8000`. Запуск: `docker compose up --build -d --wait moderator-ui backend`;
 для всего стенда — `docker compose --profile frontend up --build -d --wait`.
 Тома `panel-caddy-data` и `panel-caddy-config` сохраняют данные Caddy.
-RabbitMQ пока не подключён к коду бота (S1-17), панель остаётся каркасом без API (S1-11).
-Поэтому это основа стенда, а не полная приёмка S1-03/S1-16.
 
 `python3 infra/scripts/smoke_compose.py` собирает образы и проверяет
 текущий сценарий в одноразовом проекте со случайными портами и отдельными

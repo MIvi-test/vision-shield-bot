@@ -6,15 +6,18 @@
 
 | `event_type` | Кто → кому | Очередь | Смысл |
 | --- | --- | --- | --- |
-| `media.requested` | Backend → media | `media.tasks` | Проверить и очистить оригинал из карантина |
-| `media.completed` | media → Backend | `backend.results` | Очищенный JPEG записан в `sanitized/` |
-| `media.rejected` | media → Backend | `backend.results` | Файл невалиден или вне лимитов: технический отказ |
-| `media.failed` | media → Backend | `backend.results` | Сбой обработки, а не свойство файла |
-| `cv.requested` | Backend → CV | `cv.tasks` | Оценить очищенное фото по снимку политики |
-| `cv.completed` | CV → Backend | `backend.results` | Scores, рекомендация и причины |
-| `cv.failed` | CV → Backend | `backend.results` | Анализ не выполнен; Backend ставит `review_required` / `CV_ERROR` |
+| `media.requested` | Backend → media | `media.tasks.1` | Проверить и очистить оригинал из карантина |
+| `media.completed` | media → Backend | `backend.results.1` | Очищенный JPEG записан в `sanitized/` |
+| `media.rejected` | media → Backend | `backend.results.1` | Файл невалиден или вне лимитов: технический отказ |
+| `media.failed` | media → Backend | `backend.results.1` | Сбой обработки, а не свойство файла |
+| `cv.requested` | Backend → CV | `cv.tasks.1` | Оценить очищенное фото по снимку политики |
+| `cv.completed` | CV → Backend | `backend.results.1` | Scores, рекомендация и причины |
+| `cv.failed` | CV → Backend | `backend.results.1` | Анализ не выполнен, Backend ставит `review_required` / `CV_ERROR` |
 
 Файлы: `envelope.schema.json` — общий конверт, `common.schema.json` — общие определения, `<event_type>.schema.json` — схема каждого события.
+
+Таблица показывает очереди первой попытки. При временной ошибке RabbitMQ
+переносит то же событие на следующую ступень B2. [Маршруты и ключи](../../../infra/rabbitmq/README.md).
 
 ## Идентификаторы
 
@@ -34,8 +37,8 @@ result_id = uuid.uuid5(uuid.UUID(operation_id), "media-worker.result")
 
 На каждую операцию worker публикует **ровно один** результат: `completed`, `rejected` или `failed`.
 
-- **Повторяемая ошибка** (таблица ниже) результатом не публикуется. Задание уходит в retry-очередь (TTL/DLX) с ограниченным числом попыток.
-- Когда попытки исчерпаны или ошибка неповторяемая, worker публикует `*.failed`. Это финальный исход: Backend не ждёт после него другого результата.
+- При **повторяемой ошибке** worker вызывает `basic_reject(requeue=False)`. RabbitMQ переносит задание по цепочке B2 с ограниченным числом попыток.
+- При исчерпании попыток финализатор читает `*.exhausted` и публикует `*.failed`. При неповторяемой технической ошибке конечный результат публикует worker. Backend применяет один финальный исход на операцию.
 - `media.rejected` — не ошибка системы, а свойство файла. Повтор не нужен, модератор не может одобрить.
 - ACK исходного задания отправляется **после** publisher confirm результата. Падение между ними приводит к повторной обработке с тем же ID результата.
 
@@ -54,7 +57,9 @@ result_id = uuid.uuid5(uuid.UUID(operation_id), "media-worker.result")
 
 Таймаут или нехватка памяти **при декодировании** — свойство файла: это `media.rejected` с `DECODE_LIMIT_EXCEEDED`, а не `TIMEOUT`.
 
-Сообщение, у которого не проходит даже конверт (нельзя доверять ID), результатом не отвечается: оно уходит в DLQ для ручного разбора.
+Если конверт некорректен или его версия неизвестна, ID нельзя использовать
+для результата. Worker публикует запись в DLQ с `mandatory` и ждёт confirm
+перед ACK исходной доставки.
 
 ## Объекты и права
 
