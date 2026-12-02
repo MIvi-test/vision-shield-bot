@@ -57,6 +57,17 @@ Compose smoke не использует пользовательский .env, �
   Gitleaks 8.30.1 по опубликованной истории — без находок. После финального
   коммита checks GitHub проверяются отдельно.
 
+## Подтверждение CI на develop, 2 декабря 2026
+
+На коммите [`c8ac41e`](https://github.com/MIvi-test/vision-shield-bot/commit/c8ac41ea73a0845c819c639563029be7d9d8b7d7)
+прошли [Python checks](https://github.com/MIvi-test/vision-shield-bot/actions/runs/46922139877/job/143606410356)
+с pytest, [Compose smoke](https://github.com/MIvi-test/vision-shield-bot/actions/runs/46922139877/job/143606410794)
+с `--sprint-one --browser` и выгрузкой артефактов, а также
+[Frontend build](https://github.com/MIvi-test/vision-shield-bot/actions/runs/46922139877/job/143606411209)
+с `npm ci`, lint, production build и smoke контейнера Caddy.
+Это подтверждает часть Dev1 по S1-16. Общая приёмка включает проверку Dev4
+по S1-13 и согласование панели.
+
 ## Ограничения стенда
 
 Продуктовые решения не подменены реализацией: `nature-v0`/manual и правила
