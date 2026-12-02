@@ -28,6 +28,25 @@
 релизного PR описано как порядок работы; отдельного автоматического
 запрета PR в `main` из других веток не добавляли.
 
+## Подтверждение сборки панели и аудита, 2 декабря 2026
+
+На `develop` (`c8ac41e`) прошли реальная сборка UI с проверкой контейнера
+Caddy и сквозной Compose/Chromium. Результаты отдельных jobs приведены в
+[отчёте S1-16](sprint1-acceptance.md#подтверждение-ci-на-develop-2-декабря-2026).
+[Secret scan](https://github.com/MIvi-test/vision-shield-bot/actions/runs/46922139947)
+на этом коммите также успешен.
+
+[Security checks PR #29](https://github.com/MIvi-test/vision-shield-bot/actions/runs/46726887353)
+прошли на коммите PR перед слиянием в `develop`. В отдельном
+[прогоне PR #30](https://github.com/MIvi-test/vision-shield-bot/actions/runs/46676062505)
+подтверждены `Dependency audit` для Python и обоих npm lock-файлов, а также
+CodeQL для Python, GitHub Actions и JavaScript/TypeScript.
+
+Сборка панели и сквозной прогон закрывают оставшиеся проверки по S1-19.
+Сведения об обязательности checks и защите веток основаны на ранее
+зафиксированных rulesets и негативных PR ниже. Повторный запрос текущих
+rulesets через GitHub API вернул HTTP 401.
+
 ## Проверки в GitHub
 
 Положительный исходный прогон на `develop`:
