@@ -7,7 +7,6 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-FILES = ("compose.yaml", "compose.pipeline.yaml")
 
 WORKER_CHECK = """
 set -eu
@@ -58,14 +57,23 @@ done
 def main():
     project = "pipeline-smoke-" + secrets.token_hex(6)
     env = {k: v for k, v in os.environ.items() if not k.startswith("COMPOSE_")}
-    command = ["docker", "compose", "--env-file", "/dev/null", "-p", project]
-    for file in FILES:
-        command.extend(["-f", file])
-        contents = (ROOT / file).read_text()
-        for key in re.findall(r"\$\{(\w+):-", contents):
-            env.pop(key, None)
-        for key in re.findall(r"\$\{(\w+):\?", contents):
+    command = [
+        "docker",
+        "compose",
+        "--env-file",
+        "/dev/null",
+        "-p",
+        project,
+        "--profile",
+        "pipeline",
+    ]
+    contents = (ROOT / "compose.yaml").read_text()
+    for key in re.findall(r"\$\{(\w+):-", contents):
+        env.pop(key, None)
+        if key.startswith(("MINIO_", "RABBITMQ_PIPELINE_")) or key == "REDIS_PASSWORD":
             env[key] = secrets.token_hex(24)
+    for key in re.findall(r"\$\{(\w+):\?", contents):
+        env[key] = secrets.token_hex(24)
     env["COMPOSE_PROGRESS"] = "plain"
 
     def run(*args, **kwargs):

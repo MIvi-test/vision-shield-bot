@@ -7,7 +7,7 @@
 Сейчас доступны [эмулятор MAX v0](../apps/max-emulator/README.md), Backend
 с PostgreSQL-inbox и начальный Compose ниже. Каркас панели запускается
 опционально; API панели и outbox-доставка ещё не реализованы.
-Файловый стенд S2-01 подключается через `compose.pipeline.yaml` (см. ниже).
+Файловый стенд S2-01 подключается профилем `pipeline` в `compose.yaml`.
 Команды приложений и тесты предоставляют их владельцы, Dev1 подключает их
 к окружению и CI.
 
@@ -277,13 +277,13 @@ python infra/scripts/smoke_compose.py --sprint-one --browser
 
 ## Файловый стенд S2-01
 
-Для файлового конвейера подключите `compose.pipeline.yaml` поверх основного
-Compose. Заполните в локальном `.env` отдельные пароли `MINIO_*_PASSWORD`,
+Для файлового конвейера включите профиль `pipeline`. Заполните в локальном
+`.env` отдельные пароли `MINIO_*_PASSWORD`,
 `REDIS_PASSWORD` и пароли прикладных ролей RabbitMQ из `.env.example`.
 Для каждого значения используйте отдельный результат `openssl rand -hex 24`.
 
 ```sh
-docker compose -f compose.yaml -f compose.pipeline.yaml up -d --build
+docker compose --profile pipeline up -d --build
 ```
 
 MinIO хранит закрытые бакеты `quarantine` и `sanitized` в отдельном томе.

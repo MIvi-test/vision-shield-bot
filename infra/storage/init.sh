@@ -1,4 +1,11 @@
 set -eu
+: "${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD}"
+: "${MINIO_FETCH_PASSWORD:?Set MINIO_FETCH_PASSWORD}"
+: "${MINIO_MEDIA_PASSWORD:?Set MINIO_MEDIA_PASSWORD}"
+: "${MINIO_CV_PASSWORD:?Set MINIO_CV_PASSWORD}"
+: "${MINIO_API_PASSWORD:?Set MINIO_API_PASSWORD}"
+: "${MINIO_PUBLISHER_PASSWORD:?Set MINIO_PUBLISHER_PASSWORD}"
+
 export MC_CONFIG_DIR=/tmp/mc
 mc alias set local http://minio:9000 pipeline-admin "$MINIO_ROOT_PASSWORD" >/dev/null
 for bucket in quarantine sanitized; do
