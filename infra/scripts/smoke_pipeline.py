@@ -64,14 +64,10 @@ def main():
         "/dev/null",
         "-p",
         project,
-        "--profile",
-        "pipeline",
     ]
     contents = (ROOT / "compose.yaml").read_text()
     for key in re.findall(r"\$\{(\w+):-", contents):
         env.pop(key, None)
-        if key.startswith(("MINIO_", "RABBITMQ_PIPELINE_")) or key == "REDIS_PASSWORD":
-            env[key] = secrets.token_hex(24)
     for key in re.findall(r"\$\{(\w+):\?", contents):
         env[key] = secrets.token_hex(24)
     env["COMPOSE_PROGRESS"] = "plain"

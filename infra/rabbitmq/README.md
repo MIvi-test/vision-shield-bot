@@ -122,10 +122,9 @@ docker compose logs rabbitmq-init
 docker compose exec -T rabbitmq rabbitmqctl -q list_queues -p pipeline name type policy messages_ready messages_unacknowledged
 ```
 
-Для пересоздания пользователей после добавления отдельных паролей в
-`.env` выполните `docker compose run --rm rabbitmq-init`. Пустой пароль
-пропускает настройку роли, которая ещё не подключена. Уже созданная
-учётная запись при этом сохраняется. Для отзыва доступа администратор
+На стенде S2 задайте отдельный пароль для каждой роли. После смены паролей
+в `.env` выполните `docker compose run --rm rabbitmq-init`, чтобы обновить
+пользователей. Для отзыва доступа администратор
 отзывает права и закрывает действующие соединения. AMQP, management API
 и Prometheus доступны внутри сети Compose. Значения паролей хранятся вне
 Git. Сервисам pipeline выдаётся собственная учётная запись.

@@ -49,8 +49,9 @@ jobs:
 
       - name: Validate Compose configuration
         run: |
-          export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
-          export RABBITMQ_PASSWORD="$(openssl rand -hex 24)"
+          while IFS= read -r key; do
+            export "$key=$(openssl rand -hex 24)"
+          done < <(sed -nE 's/^((POSTGRES|RABBITMQ|MINIO|REDIS)_[A-Z_]*PASSWORD)=$/\1/p' .env.example)
           export MAX_EMULATOR_TOKEN="$(openssl rand -hex 24)"
           docker compose config --quiet
 

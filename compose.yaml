@@ -137,11 +137,11 @@ services:
     environment:
       RABBITMQ_ADMIN_USER: ${RABBITMQ_USER:-vision_shield}
       RABBITMQ_ADMIN_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
-      RABBITMQ_PIPELINE_DISPATCHER_PASSWORD: ${RABBITMQ_PIPELINE_DISPATCHER_PASSWORD:-}
-      RABBITMQ_PIPELINE_FETCH_PASSWORD: ${RABBITMQ_PIPELINE_FETCH_PASSWORD:-}
-      RABBITMQ_PIPELINE_MEDIA_PASSWORD: ${RABBITMQ_PIPELINE_MEDIA_PASSWORD:-}
-      RABBITMQ_PIPELINE_CV_PASSWORD: ${RABBITMQ_PIPELINE_CV_PASSWORD:-}
-      RABBITMQ_PIPELINE_RESULTS_PASSWORD: ${RABBITMQ_PIPELINE_RESULTS_PASSWORD:-}
+      RABBITMQ_PIPELINE_DISPATCHER_PASSWORD: ${RABBITMQ_PIPELINE_DISPATCHER_PASSWORD:?Set RABBITMQ_PIPELINE_DISPATCHER_PASSWORD in .env}
+      RABBITMQ_PIPELINE_FETCH_PASSWORD: ${RABBITMQ_PIPELINE_FETCH_PASSWORD:?Set RABBITMQ_PIPELINE_FETCH_PASSWORD in .env}
+      RABBITMQ_PIPELINE_MEDIA_PASSWORD: ${RABBITMQ_PIPELINE_MEDIA_PASSWORD:?Set RABBITMQ_PIPELINE_MEDIA_PASSWORD in .env}
+      RABBITMQ_PIPELINE_CV_PASSWORD: ${RABBITMQ_PIPELINE_CV_PASSWORD:?Set RABBITMQ_PIPELINE_CV_PASSWORD in .env}
+      RABBITMQ_PIPELINE_RESULTS_PASSWORD: ${RABBITMQ_PIPELINE_RESULTS_PASSWORD:?Set RABBITMQ_PIPELINE_RESULTS_PASSWORD in .env}
     configs:
       - source: rabbitmq-bootstrap
         target: /rabbitmq/bootstrap.py
@@ -207,6 +207,8 @@ services:
       - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
     depends_on:
       migrate:
+        condition: service_completed_successfully
+      storage-init:
         condition: service_completed_successfully
     healthcheck:
       test:
@@ -280,11 +282,10 @@ services:
         condition: service_healthy
 
   redis:
-    profiles: [pipeline]
     image: redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
     environment:
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
-    command: [sh, -ec, ': "$${REDIS_PASSWORD:?Set REDIS_PASSWORD}"; exec redis-server --save "" --appendonly no --maxmemory 160mb --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD"']
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+    command: [sh, -ec, 'exec redis-server --save "" --appendonly no --maxmemory 160mb --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD"']
     mem_limit: 256m
     cpus: 0.25
     pids_limit: 64
@@ -295,13 +296,11 @@ services:
       retries: 20
 
   minio:
-    profiles: [pipeline]
     image: vision-shield-minio:local
     build:
       context: infra/storage
       args: {COMPONENT: minio, REVISION: 9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a}
-    entrypoint: [sh, -ec]
-    command: [': "$${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD}"; exec minio server /data']
+    command: [minio, server, /data]
     networks: [default, processing]
     volumes: [pipeline-objects:/data]
     mem_limit: 512m
@@ -309,7 +308,7 @@ services:
     pids_limit: 128
     environment:
       MINIO_ROOT_USER: pipeline-admin
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
     healthcheck:
       test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:9000/minio/health/ready]
       interval: 3s
@@ -317,7 +316,6 @@ services:
       retries: 30
 
   storage-init:
-    profiles: [pipeline]
     image: vision-shield-storage-client:local
     build:
       context: infra/storage
@@ -325,12 +323,12 @@ services:
     depends_on:
       minio: {condition: service_healthy}
     environment:
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-}
-      MINIO_FETCH_PASSWORD: ${MINIO_FETCH_PASSWORD:-}
-      MINIO_MEDIA_PASSWORD: ${MINIO_MEDIA_PASSWORD:-}
-      MINIO_CV_PASSWORD: ${MINIO_CV_PASSWORD:-}
-      MINIO_API_PASSWORD: ${MINIO_API_PASSWORD:-}
-      MINIO_PUBLISHER_PASSWORD: ${MINIO_PUBLISHER_PASSWORD:-}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
+      MINIO_FETCH_PASSWORD: ${MINIO_FETCH_PASSWORD:?Set MINIO_FETCH_PASSWORD in .env}
+      MINIO_MEDIA_PASSWORD: ${MINIO_MEDIA_PASSWORD:?Set MINIO_MEDIA_PASSWORD in .env}
+      MINIO_CV_PASSWORD: ${MINIO_CV_PASSWORD:?Set MINIO_CV_PASSWORD in .env}
+      MINIO_API_PASSWORD: ${MINIO_API_PASSWORD:?Set MINIO_API_PASSWORD in .env}
+      MINIO_PUBLISHER_PASSWORD: ${MINIO_PUBLISHER_PASSWORD:?Set MINIO_PUBLISHER_PASSWORD in .env}
     entrypoint: [sh, /storage/init.sh]
     volumes: ["./infra/storage:/storage:ro"]
 
@@ -338,9 +336,9 @@ services:
     <<: *worker
     environment:
       STORAGE_ROLE: media
-      STORAGE_PASSWORD: ${MINIO_MEDIA_PASSWORD:-}
+      STORAGE_PASSWORD: ${MINIO_MEDIA_PASSWORD:?Set MINIO_MEDIA_PASSWORD in .env}
       AMQP_USER: pipeline-media
-      AMQP_PASSWORD: ${RABBITMQ_PIPELINE_MEDIA_PASSWORD:-}
+      AMQP_PASSWORD: ${RABBITMQ_PIPELINE_MEDIA_PASSWORD:?Set RABBITMQ_PIPELINE_MEDIA_PASSWORD in .env}
 
   cv-probe:
     <<: *worker
@@ -348,9 +346,9 @@ services:
     memswap_limit: 3072m
     environment:
       STORAGE_ROLE: cv
-      STORAGE_PASSWORD: ${MINIO_CV_PASSWORD:-}
+      STORAGE_PASSWORD: ${MINIO_CV_PASSWORD:?Set MINIO_CV_PASSWORD in .env}
       AMQP_USER: pipeline-cv
-      AMQP_PASSWORD: ${RABBITMQ_PIPELINE_CV_PASSWORD:-}
+      AMQP_PASSWORD: ${RABBITMQ_PIPELINE_CV_PASSWORD:?Set RABBITMQ_PIPELINE_CV_PASSWORD in .env}
 
 networks:
   processing:
