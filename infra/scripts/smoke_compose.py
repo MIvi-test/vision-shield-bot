@@ -39,10 +39,9 @@ class ComposeSmoke:
         self.artifacts = artifacts / self.project
         self.artifacts.mkdir(parents=True)
         self.env_file = work / "smoke.env"
+        compose = (ROOT / "compose.yaml").read_text()
         self.credentials = {
-            "POSTGRES_PASSWORD": secrets.token_hex(24),
-            "RABBITMQ_PASSWORD": secrets.token_hex(24),
-            "MAX_EMULATOR_TOKEN": secrets.token_hex(24),
+            key: secrets.token_hex(24) for key in re.findall(r"\$\{(\w+):\?", compose)
         }
         if panel:
             self.credentials["PANEL_PASSWORD"] = secrets.token_urlsafe(24)
@@ -71,9 +70,7 @@ class ComposeSmoke:
                 )
         # Explicit files and a scrubbed environment isolate this run from .env
         # and shell exports (including COMPOSE_FILE/COMPOSE_PROJECT_NAME).
-        interpolation = set(
-            re.findall(r"\$\{(\w+)", (ROOT / "compose.yaml").read_text())
-        )
+        interpolation = set(re.findall(r"\$\{(\w+)", compose))
         self.environment = {
             key: value
             for key, value in os.environ.items()
