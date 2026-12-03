@@ -101,6 +101,17 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  pipeline-smoke:
+    name: Pipeline Compose smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify pipeline storage and worker isolation
+        run: python infra/scripts/smoke_pipeline.py
+
   frontend:
     name: Frontend build
     runs-on: ubuntu-24.04
