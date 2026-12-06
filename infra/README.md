@@ -1,20 +1,22 @@
 # Инфраструктура
 
-Конфигурация инфраструктуры: очереди, хранилище и мониторинг по мере реализации.
-Начальный [compose.yaml](../compose.yaml) находится в корне репозитория (S1-03).
-Он запускает PostgreSQL, RabbitMQ, MAX-эмулятор, миграции, HTTP Backend
-и отдельный inbox-бот. [Dockerfile](../Dockerfile) содержит цели `backend`
+Стенд S2 описан в [compose.yaml](../compose.yaml). Обычный запуск поднимает
+PostgreSQL, RabbitMQ, MinIO, Redis, MAX-эмулятор, миграции, HTTP Backend,
+inbox-бот, dispatcher и notifier. [Dockerfile](../Dockerfile) содержит цели `backend`
 и `max-emulator`; зависимости устанавливаются из `uv.lock` без dev-группы.
 Приложения работают с непривилегированным UID и read-only rootfs.
-База и брокер доступны только внутри сети Compose; HTTP-порты — на loopback.
-Тома БД и брокера сохраняются при `docker compose down`.
+База, брокер, MinIO и Redis доступны внутри сети Compose. HTTP-порты приложений
+привязаны к loopback. Тома БД, брокера и MinIO сохраняются при `docker compose down`.
+Профиль `probe` позволяет проверить cgroup Media (768 МиБ) и CV
+(3072 МиБ) и изоляцию обоих контейнеров. Команда и ожидаемые значения
+указаны в [инструкции для S2-01](../docs/operations.md#файловый-стенд-s2-01).
 CPU/RAM/PID и ротация логов заданы по [плану ресурсов, §6](../docs/results/capacity-planning.md#6-лимиты-начального-compose).
 [Руководство по RabbitMQ](rabbitmq/README.md) объясняет запуск отдельного
 vhost файлового конвейера, маршрут повторов B2, границы прав сервисов и
 порядок разбора DLQ. Конфигурация инициализируется при запуске Compose.
 
 Запуск, настройка кампании, перезапуск и ограничения описаны в
-[operations.md](../docs/operations.md#локальный-compose-s1-03).
+[operations.md](../docs/operations.md#локальный-compose-s2).
 Профиль `frontend` добавляет `moderator-ui`: Node собирает статику,
 Caddy раздаёт её на loopback-порту `PANEL_PORT` (8080) и проксирует API
 к `backend:8000`. Запуск: `docker compose up --build -d --wait moderator-ui backend`;

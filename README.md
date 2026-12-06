@@ -6,7 +6,9 @@
 
 Сейчас работают эмулятор MAX и Backend: приём заявок, согласия, PostgreSQL-inbox
 и аудит, outbox/RabbitMQ-доставка, защищённый API и минимальная панель
-со списком и карточкой. Обработка изображений остаётся следующим этапом. Локальный стенд использует эмулятор; реальный MAX не подключён.
+со списком и карточкой. Стенд S2 также запускает MinIO, Redis и очереди файлового
+конвейера. Обработчики файлов подключаются в следующих задачах спринта.
+Локальные сценарии используют эмулятор MAX.
 
 ## Быстрый старт
 
@@ -16,8 +18,9 @@
 cp .env.example .env
 ```
 
-В `.env` задайте разные `POSTGRES_PASSWORD` и `RABBITMQ_PASSWORD`:
-для каждого выполните `openssl rand -hex 24`. Затем запустите стенд:
+Заполните пароли PostgreSQL, RabbitMQ, MinIO и Redis в `.env`. Для каждого
+поля `*_PASSWORD` из шаблона используйте отдельный результат
+`openssl rand -hex 24`. Затем запустите стенд:
 
 ```bash
 docker compose up --build -d --wait
@@ -26,7 +29,7 @@ docker compose up --build -d --wait
 Проверка Backend: <http://127.0.0.1:8000/health/live>.
 Swagger эмулятора: <http://127.0.0.1:8081/docs>.
 
-Панель первого спринта:
+Чтобы запустить стенд с панелью, включите профиль `frontend`:
 
 ```bash
 docker compose --profile frontend up --build -d --wait
@@ -57,9 +60,9 @@ uv run ty check
 uv run pytest
 ```
 
-Проверка Compose: `python3 infra/scripts/smoke_compose.py`.
-Скрипт собирает и проверяет отдельный тестовый стенд, затем удаляет его
-контейнеры и тома; рабочий `.env` не используется.
+Проверка запуска стенда и заявок — `python3 infra/scripts/smoke_compose.py`.
+Права MinIO, Redis и изоляцию workers проверяет `python3 infra/scripts/smoke_pipeline.py`.
+Оба теста используют одноразовые проекты и временные пароли.
 [Подробности и диагностика](docs/operations.md#автоматический-smoke-тест).
 
 ## Документация
