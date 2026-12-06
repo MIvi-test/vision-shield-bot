@@ -222,6 +222,49 @@ class ComposeSmoke:
         self.checks.append(message)
         print(f"OK: {message}", flush=True)
 
+    def wait_for_queued_reply(self) -> None:
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            if (
+                self.sql(
+                    "SELECT count(*) FROM reply_outbox AS outbox "
+                    "JOIN max_inbox_events AS inbox ON inbox.id = outbox.event_id "
+                    "WHERE inbox.state = 'pending' AND outbox.published_at IS NOT NULL"
+                )
+                == 1
+            ):
+                return
+            time.sleep(0.5)
+        raise SmokeError("Dispatcher did not confirm the pending reply")
+
+    def ready_reply_queue(self) -> str:
+        queues = json.loads(
+            self.run(
+                "exec",
+                "-T",
+                "rabbitmq",
+                "rabbitmqctl",
+                "-q",
+                "list_queues",
+                "name",
+                "durable",
+                "messages_ready",
+                "messages_unacknowledged",
+                "--formatter",
+                "json",
+                timeout=20,
+            )
+        )
+        require(len(queues) == 1, "Expected one queue in the disposable broker")
+        queue = queues[0]
+        require(
+            queue["durable"]
+            and queue["messages_ready"] == 1
+            and queue["messages_unacknowledged"] == 0,
+            "Expected one ready reply in the durable queue",
+        )
+        return queue["name"]
+
     def execute(self) -> None:
         print(f"Project: {self.project}\nArtifacts: {self.artifacts}", flush=True)
         self.run("config", "--quiet")
@@ -311,7 +354,12 @@ class ComposeSmoke:
             "Replaying the same events creates no duplicate submissions or replies"
         )
 
-        self.run("stop", "bot")
+        self.run("stop", "notifier")
+        self.api("/__test__/messages", {"user_id": 2001, "photo": True})
+        self.wait_for_queued_reply()
+        self.run("stop", "bot", "dispatcher")
+        queued_state = self.state()
+        queue_name = self.ready_reply_queue()
         self.run("stop", "postgres", "rabbitmq")
         self.run("rm", "-f", "postgres", "rabbitmq")
         self.run(
@@ -326,17 +374,21 @@ class ComposeSmoke:
             timeout=240,
         )
         require(
-            self.state() == saved, "Replacing database containers lost persisted state"
+            self.state() == queued_state,
+            "Replacing database containers lost persisted state",
         )
-        self.run("start", "bot")
-        self.api("/__test__/messages", {"user_id": 2001, "photo": True})
+        require(
+            self.ready_reply_queue() == queue_name,
+            "Replacing the broker lost the original reply queue",
+        )
+        self.run("start", "notifier")
         final = self.wait_state([2, 1, 1], 4)
         require(
             final["consents"] == 1 and final["audit"] == 4,
             "Recovery changed consent/audit",
         )
         self.passed(
-            "Database volume survives replacement; broker starts; bot resumes processing"
+            "Database and queued reply survive replacement; notifier delivers once"
         )
         if self.panel:
             self.panel_acceptance()
