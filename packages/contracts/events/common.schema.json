@@ -74,7 +74,8 @@
             "ACCESS_DENIED",
             "MODEL_NOT_READY",
             "TIMEOUT",
-            "INTERNAL"
+            "INTERNAL",
+            "RETRIES_EXHAUSTED"
           ]
         },
         "detail": {

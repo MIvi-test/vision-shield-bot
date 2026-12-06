@@ -107,7 +107,7 @@
       }
     },
     {
-      "name": "media.delay.5s",
+      "name": "media.delay.10s",
       "durable": true,
       "auto_delete": false,
       "arguments": {
@@ -115,7 +115,7 @@
       }
     },
     {
-      "name": "media.delay.30s",
+      "name": "media.delay.50s",
       "durable": true,
       "auto_delete": false,
       "arguments": {
@@ -163,7 +163,7 @@
       }
     },
     {
-      "name": "cv.delay.5s",
+      "name": "cv.delay.10s",
       "durable": true,
       "auto_delete": false,
       "arguments": {
@@ -171,7 +171,7 @@
       }
     },
     {
-      "name": "cv.delay.30s",
+      "name": "cv.delay.50s",
       "durable": true,
       "auto_delete": false,
       "arguments": {
@@ -302,16 +302,16 @@
     },
     {
       "source": "vision.retry",
-      "destination": "media.delay.5s",
+      "destination": "media.delay.10s",
       "destination_type": "queue",
-      "routing_key": "media.5s",
+      "routing_key": "media.10s",
       "arguments": {}
     },
     {
       "source": "vision.retry",
-      "destination": "media.delay.30s",
+      "destination": "media.delay.50s",
       "destination_type": "queue",
-      "routing_key": "media.30s",
+      "routing_key": "media.50s",
       "arguments": {}
     },
     {
@@ -351,16 +351,16 @@
     },
     {
       "source": "vision.retry",
-      "destination": "cv.delay.5s",
+      "destination": "cv.delay.10s",
       "destination_type": "queue",
-      "routing_key": "cv.5s",
+      "routing_key": "cv.10s",
       "arguments": {}
     },
     {
       "source": "vision.retry",
-      "destination": "cv.delay.30s",
+      "destination": "cv.delay.50s",
       "destination_type": "queue",
-      "routing_key": "cv.30s",
+      "routing_key": "cv.50s",
       "arguments": {}
     },
     {
@@ -554,8 +554,8 @@
         "max-length-bytes": 4194304,
         "dead-letter-strategy": "at-least-once",
         "dead-letter-exchange": "vision.retry",
-        "dead-letter-routing-key": "media.5s",
-        "delivery-limit": 10
+        "dead-letter-routing-key": "media.10s",
+        "delivery-limit": 3
       }
     },
     {
@@ -569,8 +569,8 @@
         "max-length-bytes": 4194304,
         "dead-letter-strategy": "at-least-once",
         "dead-letter-exchange": "vision.retry",
-        "dead-letter-routing-key": "media.30s",
-        "delivery-limit": 10
+        "dead-letter-routing-key": "media.50s",
+        "delivery-limit": 3
       }
     },
     {
@@ -585,12 +585,12 @@
         "dead-letter-strategy": "at-least-once",
         "dead-letter-exchange": "vision.retry",
         "dead-letter-routing-key": "media.exhausted",
-        "delivery-limit": 10
+        "delivery-limit": 3
       }
     },
     {
-      "name": "media.delay.5s",
-      "pattern": "^media\\.delay\\.5s$",
+      "name": "media.delay.10s",
+      "pattern": "^media\\.delay\\.10s$",
       "apply-to": "quorum_queues",
       "priority": 10,
       "definition": {
@@ -600,12 +600,12 @@
         "dead-letter-strategy": "at-least-once",
         "dead-letter-exchange": "vision.retry",
         "dead-letter-routing-key": "media.tasks.2",
-        "message-ttl": 5000
+        "message-ttl": 10000
       }
     },
     {
-      "name": "media.delay.30s",
-      "pattern": "^media\\.delay\\.30s$",
+      "name": "media.delay.50s",
+      "pattern": "^media\\.delay\\.50s$",
       "apply-to": "quorum_queues",
       "priority": 10,
       "definition": {
@@ -615,7 +615,7 @@
         "dead-letter-strategy": "at-least-once",
         "dead-letter-exchange": "vision.retry",
         "dead-letter-routing-key": "media.tasks.3",
-        "message-ttl": 30000
+        "message-ttl": 50000
       }
     },
     {
@@ -653,8 +653,8 @@
         "max-length-bytes": 4194304,
         "dead-letter-strategy": "at-least-once",
         "dead-letter-exchange": "vision.retry",
-        "dead-letter-routing-key": "cv.5s",
-        "delivery-limit": 10
+        "dead-letter-routing-key": "cv.10s",
+        "delivery-limit": 3
       }
     },
     {
@@ -668,8 +668,8 @@
         "max-length-bytes": 4194304,
         "dead-letter-strategy": "at-least-once",
         "dead-letter-exchange": "vision.retry",
-        "dead-letter-routing-key": "cv.30s",
-        "delivery-limit": 10
+        "dead-letter-routing-key": "cv.50s",
+        "delivery-limit": 3
       }
     },
     {
@@ -684,12 +684,12 @@
         "dead-letter-strategy": "at-least-once",
         "dead-letter-exchange": "vision.retry",
         "dead-letter-routing-key": "cv.exhausted",
-        "delivery-limit": 10
+        "delivery-limit": 3
       }
     },
     {
-      "name": "cv.delay.5s",
-      "pattern": "^cv\\.delay\\.5s$",
+      "name": "cv.delay.10s",
+      "pattern": "^cv\\.delay\\.10s$",
       "apply-to": "quorum_queues",
       "priority": 10,
       "definition": {
@@ -699,12 +699,12 @@
         "dead-letter-strategy": "at-least-once",
         "dead-letter-exchange": "vision.retry",
         "dead-letter-routing-key": "cv.tasks.2",
-        "message-ttl": 5000
+        "message-ttl": 10000
       }
     },
     {
-      "name": "cv.delay.30s",
-      "pattern": "^cv\\.delay\\.30s$",
+      "name": "cv.delay.50s",
+      "pattern": "^cv\\.delay\\.50s$",
       "apply-to": "quorum_queues",
       "priority": 10,
       "definition": {
@@ -714,7 +714,7 @@
         "dead-letter-strategy": "at-least-once",
         "dead-letter-exchange": "vision.retry",
         "dead-letter-routing-key": "cv.tasks.3",
-        "message-ttl": 30000
+        "message-ttl": 50000
       }
     },
     {

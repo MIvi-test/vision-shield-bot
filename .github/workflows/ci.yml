@@ -90,6 +90,11 @@ jobs:
         with:
           python-version: '3.14'
 
+      - name: Verify the RabbitMQ retry topology
+        run: |
+          python -m pip install uv==0.13.6
+          uv run --locked python infra/scripts/smoke_rabbitmq.py
+
       - name: Build images and run disposable Compose smoke test
         run: python infra/scripts/smoke_compose.py --sprint-one --browser
 
@@ -98,7 +103,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: compose-smoke-${{ github.run_id }}-${{ github.run_attempt }}
-          path: tmp/compose-smoke/
+          path: |
+            tmp/compose-smoke/
+            tmp/rabbitmq-smoke/
           if-no-files-found: warn
           retention-days: 7
 
