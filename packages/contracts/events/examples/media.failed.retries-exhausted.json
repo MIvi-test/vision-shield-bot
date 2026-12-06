@@ -12,8 +12,8 @@
     "asset_id": "a1c2e3f4-0b1d-4e2f-8a3b-5c6d7e8f9012",
     "worker_version": "media-worker-0.1.0",
     "error": {
-      "code": "STORAGE_UNAVAILABLE",
-      "detail": "object storage unavailable, retry attempts exhausted"
+      "code": "RETRIES_EXHAUSTED",
+      "detail": "retry stages exhausted"
     }
   }
 }

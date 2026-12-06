@@ -12,8 +12,8 @@
     "asset_id": "a1c2e3f4-0b1d-4e2f-8a3b-5c6d7e8f9012",
     "worker_version": "cv-worker-0.1.0",
     "error": {
-      "code": "MODEL_NOT_READY",
-      "detail": "topic model is not loaded"
+      "code": "RETRIES_EXHAUSTED",
+      "detail": "retry stages exhausted"
     }
   }
 }
