@@ -39,8 +39,6 @@ x-worker: &worker
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
   cpus: 1
-  mem_limit: 640m
-  memswap_limit: 640m
   pids_limit: 128
   entrypoint: [/bin/sh]
   image: vision-shield-storage-client:local
@@ -334,6 +332,9 @@ services:
 
   media-probe:
     <<: *worker
+    # The media profile reserves up to 512 MiB for decoding.
+    mem_limit: 768m
+    memswap_limit: 768m
     environment:
       STORAGE_ROLE: media
       STORAGE_PASSWORD: ${MINIO_MEDIA_PASSWORD:?Set MINIO_MEDIA_PASSWORD in .env}

@@ -19,8 +19,15 @@ test -z "$(env | cut -d= -f1 | grep -Ei 'postgres|database_url|max_.*token' || t
 test "$(cat /sys/fs/cgroup/pids.max)" = 128
 read -r quota period </sys/fs/cgroup/cpu.max
 test "$quota" = "$period"
-case "$STORAGE_ROLE" in media) mib=640 ;; cv) mib=3072 ;; esac
-test "$(cat /sys/fs/cgroup/memory.max)" = "$((mib * 1024 * 1024))"
+case "$STORAGE_ROLE" in
+    media) expected_memory=805306368 ;;
+    cv) expected_memory=3221225472 ;;
+    *) exit 1 ;;
+esac
+memory_limit=$(cat /sys/fs/cgroup/memory.max)
+test "$memory_limit" = "$expected_memory"
+test "$(cat /sys/fs/cgroup/memory.swap.max)" = 0
+echo "$STORAGE_ROLE probe: memory.max=$memory_limit, memory.swap.max=0"
 nc -w 3 rabbitmq 5672 </dev/null
 if nc -w 2 "$DB_ADDRESS" 5432 </dev/null; then exit 1; fi
 ! getent hosts postgres || exit 1
