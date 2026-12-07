@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import secrets
 import socket
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -13,9 +14,12 @@ from maxapi import Bot, Dispatcher
 from maxapi.enums.update import UpdateType
 from maxapi.methods.types.getted_updates import process_update_request
 from maxapi.types import MessageCreated
+from maxapi.types.input_media import InputMediaBuffer
 
 HEADERS = {"Authorization": LOCAL_TOKEN}
 FIXTURES = Path(__file__).parents[1] / "packages/contracts/max/fixtures"
+PHOTO = Path(__file__).parents[1] / "apps/max-emulator/assets/seedling.png"
+CHANNEL_ID = -5001
 pytestmark = pytest.mark.anyio
 
 
@@ -195,12 +199,19 @@ async def test_incoming_matches_recorded_core_shape(client, fixture, content):
 
 
 @asynccontextmanager
-async def live_emulator():
+async def live_emulator(management_token=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
+        origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
         server = uvicorn.Server(
             uvicorn.Config(
-                create_app(token=LOCAL_TOKEN), log_level="error", lifespan="off"
+                create_app(
+                    token=LOCAL_TOKEN,
+                    management_token=management_token,
+                    public_origin=origin if management_token else None,
+                ),
+                log_level="error",
+                lifespan="off",
             )
         )
         task = asyncio.create_task(server.serve(sockets=[sock]))
@@ -210,7 +221,7 @@ async def live_emulator():
                     if task.done():
                         await task
                     await asyncio.sleep(0.01)
-            yield f"http://127.0.0.1:{sock.getsockname()[1]}"
+            yield origin
         finally:
             server.should_exit = True
             await asyncio.wait_for(task, 5)
@@ -285,3 +296,400 @@ def test_maxapi_over_http_receives_text_photo_and_stores_reply():
                 await bot.close_session()
 
     asyncio.run(scenario())
+
+
+@pytest.fixture
+async def managed_client():
+    key = secrets.token_urlsafe(24)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(
+            app=create_app(
+                token=LOCAL_TOKEN,
+                management_token=key,
+                public_origin="http://emulator",
+            )
+        ),
+        base_url="http://emulator",
+        headers=HEADERS,
+    ) as client:
+        yield client, {"X-Emulator-Token": key}
+
+
+async def create_channel(client, controls):
+    reply = await client.post(
+        "/__test__/channels",
+        headers=controls,
+        json={"chat_id": CHANNEL_ID, "title": "Nature"},
+    )
+    assert reply.status_code == 201, reply.text
+
+
+async def upload_photo(client):
+    response = await client.post("/uploads", params={"type": "image"})
+    assert response.status_code == 200
+    assert_shape(response.json(), recorded("post-uploads-image"))
+    url = response.json()["url"]
+    request = client.build_request(
+        "POST", url, files={"data": (PHOTO.name, PHOTO.read_bytes(), "image/png")}
+    )
+    del request.headers["Authorization"]
+    reply = await client.send(request)
+    assert reply.status_code == 200, reply.text
+    photos = reply.json()["photos"]
+    assert len(photos) == 1
+    ((photo_id, photo),) = photos.items()
+    assert photo_id.isascii() and photo_id.isdecimal()
+    assert_shape(
+        photo, next(iter(recorded("upload-image-response")["photos"].values()))
+    )
+    return url, int(photo_id), photo["token"]
+
+
+def recorded(name):
+    return json.loads((FIXTURES / f"{name}.json").read_text())["body"]
+
+
+def photo_payload(token):
+    return {"attachments": [{"type": "image", "payload": {"token": token}}]}
+
+
+async def test_management_credentials_do_not_cross_planes(client, managed_client):
+    legacy = client
+    assert (await legacy.get("/__test__/state")).status_code == 404
+    client, controls = managed_client
+    assert (await client.get("/__test__/outgoing")).status_code == 401
+    assert (
+        await client.post("/__test__/messages", json={"text": "test"})
+    ).status_code == 401
+    request = client.build_request("GET", "/me", headers=controls)
+    del request.headers["Authorization"]
+    assert (await client.send(request)).status_code == 401
+    await create_channel(client, controls)
+    schema = (await client.get("/openapi.json")).json()
+    assert schema["paths"]["/me"]["get"]["security"] == [{"EmulatorToken": []}]
+    assert schema["paths"]["/__test__/channels"]["post"]["security"] == [
+        {"EmulatorManagementToken": []}
+    ]
+
+
+def test_empty_compose_options_keep_legacy_profile(monkeypatch):
+    monkeypatch.setenv("MAX_EMULATOR_MANAGEMENT_TOKEN", "")
+    monkeypatch.setenv("MAX_EMULATOR_PUBLIC_ORIGIN", "")
+    app = create_app(token=LOCAL_TOKEN)
+    assert "/__test__/state" not in app.openapi()["paths"]
+
+
+async def test_channel_permissions_and_management_history(managed_client):
+    client, controls = managed_client
+    await create_channel(client, controls)
+    chat_path = f"/chats/{CHANNEL_ID}"
+    assert_shape((await client.get(chat_path)).json(), recorded("get-channel"))
+    membership = f"{chat_path}/members/me"
+    assert_shape(
+        (await client.get(membership)).json(), recorded("get-channel-membership")
+    )
+    selector = {"chat_id": CHANNEL_ID}
+    permissions = f"/__test__/channels/{CHANNEL_ID}/permissions"
+    for assigned, denied, operation in [
+        (["read_all_messages"], 403, "POST"),
+        (["write"], 403, "GET"),
+    ]:
+        result = await client.patch(
+            permissions, headers=controls, json={"permissions": assigned}
+        )
+        assert result.status_code == 200
+        assert (await client.get(membership)).json()["permissions"] == assigned
+        denied_response = await client.request(
+            operation,
+            "/messages",
+            params=selector,
+            **({"json": {"text": "Post"}} if operation == "POST" else {}),
+        )
+        assert denied_response.status_code == denied
+    posted = (
+        await client.post("/messages", params=selector, json={"text": "Post"})
+    ).json()["message"]
+    message_id = posted["body"]["mid"]
+    assert (
+        await client.get("/messages", params={"message_ids": message_id})
+    ).status_code == 403
+    assert (
+        await client.delete("/messages", params={"message_id": message_id})
+    ).status_code == 403
+    assert (
+        await client.get(f"/__test__/channels/{CHANNEL_ID}/messages", headers=controls)
+    ).json() == {"messages": [posted]}
+    assert (
+        await client.patch(
+            permissions,
+            headers=controls,
+            json={"permissions": ["write", "read_all_messages", "delete"]},
+        )
+    ).status_code == 200
+    for _ in range(2):
+        deleted = await client.delete("/messages", params={"message_id": message_id})
+        assert deleted.json() == recorded("delete-message")
+    found = await client.get("/messages", params={"message_ids": message_id})
+    assert found.json() == recorded("get-deleted-message")
+
+
+async def test_upload_not_ready_and_published_bytes(managed_client):
+    client, controls = managed_client
+    await create_channel(client, controls)
+    assert (
+        await client.put(
+            "/__test__/configuration",
+            headers=controls,
+            json={"ready_after_attempts": 2},
+        )
+    ).status_code == 200
+    url, photo_id, token = await upload_photo(client)
+    selector = {"chat_id": CHANNEL_ID}
+    assert (
+        await client.post(
+            url, files={"data": ("photo.jpg", b"replacement", "image/jpeg")}
+        )
+    ).status_code == 409
+    for _ in range(2):
+        rejected = await client.post(
+            "/messages", params=selector, json=photo_payload(token)
+        )
+        assert rejected.status_code == 400
+        assert rejected.json()["code"] == "attachment.not.ready"
+        assert (await client.get("/messages", params=selector)).json() == {
+            "messages": []
+        }
+    posted = await client.post("/messages", params=selector, json=photo_payload(token))
+    assert posted.status_code == 200, posted.text
+    attachment = posted.json()["message"]["body"]["attachments"][0]["payload"]
+    assert attachment["photo_id"] == photo_id
+    attachment_url = attachment["url"]
+    request = client.build_request("GET", attachment_url)
+    del request.headers["Authorization"]
+    asset = await client.send(request)
+    assert asset.headers["content-type"] == "image/png"
+    assert asset.content == PHOTO.read_bytes()
+    assert (await client.get("/__test__/uploads", headers=controls)).json()["uploads"][
+        0
+    ]["status"] == "ready"
+
+
+async def test_upload_rejects_truncated_over_limit_and_expired(
+    managed_client, monkeypatch
+):
+    client, controls = managed_client
+    monkeypatch.setattr("emulator_uploads.MAX_FILE_BYTES", 16)
+    monkeypatch.setattr("emulator_uploads.MAX_BODY_BYTES", 512)
+    monkeypatch.setattr("emulator_uploads.monotonic", lambda: 10.0)
+    await create_channel(client, controls)
+    url = (await client.post("/uploads?type=image")).json()["url"]
+    incomplete = (
+        b'--image\r\nContent-Disposition: form-data; name="data"; filename="photo.jpg"\r\n'
+        b"Content-Type: image/jpeg\r\n\r\nimage"
+    )
+    assert (
+        await client.post(
+            url,
+            content=incomplete,
+            headers={"Content-Type": "multipart/form-data; boundary=image"},
+        )
+    ).status_code == 400
+    assert (
+        await client.post(url, files={"data": ("photo.jpg", b"")})
+    ).status_code == 400
+    assert (
+        await client.post(url, files={"data": ("photo.jpg", b"x" * 17)})
+    ).status_code == 413
+    assert (
+        await client.post(url, files={"data": ("photo.jpg", b"x" * 600)})
+    ).status_code == 413
+    reply = await client.post(
+        url, files={"data": ("photo.jpg", b"image", "image/jpeg")}
+    )
+    assert reply.status_code == 200, reply.text
+    token = next(iter(reply.json()["photos"].values()))["token"]
+    monkeypatch.setattr("emulator_uploads.monotonic", lambda: 10.0 + 901)
+    assert (
+        await client.post(
+            "/messages", params={"chat_id": CHANNEL_ID}, json=photo_payload(token)
+        )
+    ).json()["code"] == "attachment.expired"
+    assert (
+        await client.post(url, files={"data": ("photo.jpg", b"image")})
+    ).status_code == 410
+    status = (await client.get("/__test__/state", headers=controls)).json()
+    assert status["messages"] == 0
+
+
+async def test_upload_time_readiness_and_parallel_same_url(managed_client, monkeypatch):
+    client, controls = managed_client
+    await create_channel(client, controls)
+    monkeypatch.setattr("emulator_uploads.monotonic", lambda: 10.0)
+    config = await client.put(
+        "/__test__/configuration", headers=controls, json={"ready_delay_ms": 500}
+    )
+    assert config.status_code == 200
+    url = (await client.post("/uploads?type=image")).json()["url"]
+    results = await asyncio.gather(
+        *(
+            client.post(url, files={"data": (PHOTO.name, PHOTO.read_bytes())})
+            for _ in range(2)
+        )
+    )
+    assert sorted(result.status_code for result in results) == [200, 409]
+    reply = next(result for result in results if result.status_code == 200)
+    token = next(iter(reply.json()["photos"].values()))["token"]
+    payload = photo_payload(token)
+    selector = {"chat_id": CHANNEL_ID}
+    rejected = await client.post("/messages", params=selector, json=payload)
+    assert rejected.json()["code"] == "attachment.not.ready"
+    monkeypatch.setattr("emulator_uploads.monotonic", lambda: 10.5)
+    results = await asyncio.gather(
+        *(client.post("/messages", params=selector, json=payload) for _ in range(6))
+    )
+    ids = {result.json()["message"]["body"]["mid"] for result in results}
+    assert len(ids) == 6
+    parallel = await asyncio.gather(
+        *(
+            client.delete("/messages", params={"message_id": message_id})
+            for message_id in ids
+        )
+    )
+    assert all(result.json() == {"success": True} for result in parallel)
+    assert (await client.get("/messages", params=selector)).json() == {"messages": []}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(token=LOCAL_TOKEN)),
+        base_url="http://emulator",
+        headers=HEADERS,
+    ) as independent_client:
+        assert (await independent_client.get(f"/chats/{CHANNEL_ID}")).status_code == 404
+        assert (
+            await independent_client.post(url, files={"data": ("photo.jpg", b"image")})
+        ).status_code == 404
+
+
+async def test_reset_waits_for_upload_to_finish(managed_client):
+    client, controls = managed_client
+    upload_url = (await client.post("/uploads?type=image")).json()["url"]
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def multipart_body():
+        yield (
+            b'--image\r\nContent-Disposition: form-data; name="data"; filename="photo.jpg"\r\n'
+            b"Content-Type: image/jpeg\r\n\r\n"
+        )
+        started.set()
+        await finish.wait()
+        yield b"image\r\n--image--\r\n"
+
+    async with asyncio.TaskGroup() as tasks:
+        upload = tasks.create_task(
+            client.post(
+                upload_url,
+                content=multipart_body(),
+                headers={"Content-Type": "multipart/form-data; boundary=image"},
+            )
+        )
+        await asyncio.wait_for(started.wait(), 2)
+        assert (
+            await client.delete("/__test__/state", headers=controls)
+        ).status_code == 409
+        finish.set()
+
+    assert upload.result().status_code == 200
+    assert (await client.delete("/__test__/state", headers=controls)).json()[
+        "uploads"
+    ] == 0
+    assert (
+        await client.post(upload_url, files={"data": ("photo.jpg", b"image")})
+    ).status_code == 404
+
+
+async def test_maxapi_upload_publish_read_callback_and_delete_over_http():
+    control_key = secrets.token_urlsafe(24)
+    controls = {"X-Emulator-Token": control_key}
+    async with live_emulator(control_key) as origin:
+        bot = Bot(
+            token=LOCAL_TOKEN,
+            auto_requests=False,
+            after_upload_attempts=3,
+            after_upload_retry_delay=0,
+        )
+        bot.set_api_url(origin)
+        try:
+            async with httpx.AsyncClient(base_url=origin, headers=HEADERS) as client:
+                await create_channel(client, controls)
+                await client.put(
+                    "/__test__/configuration",
+                    headers=controls,
+                    json={"ready_after_attempts": 2},
+                )
+                assert (await bot.get_chat_by_id(CHANNEL_ID)).chat_id == CHANNEL_ID
+                assert (await bot.get_me_from_chat(CHANNEL_ID)).is_admin
+                photo_data = PHOTO.read_bytes()
+                attachment = await bot.upload_media(
+                    InputMediaBuffer(photo_data, filename=PHOTO.stem, type="image")
+                )
+                sent = await bot.send_message(
+                    chat_id=CHANNEL_ID, text="Nature", attachments=[attachment]
+                )
+                assert sent is not None
+                assert sent.message.body is not None
+                mid = sent.message.body.mid
+                assert mid is not None
+                assert len((await bot.get_messages(chat_id=CHANNEL_ID)).messages) == 1
+                item = (
+                    await client.get("/messages", params={"message_ids": mid})
+                ).json()["messages"][0]
+                photo = item["body"]["attachments"][0]
+                request = client.build_request("GET", photo["payload"]["url"])
+                del request.headers["Authorization"]
+                assert (await client.send(request)).content == photo_data
+
+                button = {"type": "callback", "text": "Like", "payload": "like"}
+                keyboard = {
+                    "type": "inline_keyboard",
+                    "payload": {"buttons": [[button]]},
+                }
+                next_post = await client.post(
+                    "/messages",
+                    params={"chat_id": CHANNEL_ID},
+                    json={
+                        "text": "Nature",
+                        "attachments": [
+                            photo_payload(attachment.payload.token)["attachments"][0],
+                            keyboard,
+                        ],
+                    },
+                )
+                assert_shape(next_post.json(), recorded("post-channel-image-keyboard"))
+                callback_post = next_post.json()["message"]["body"]["mid"]
+                triggered = await client.post(
+                    "/__test__/callbacks",
+                    headers=controls,
+                    json={
+                        "message_id": callback_post,
+                        "user_id": 2001,
+                        "payload": "like",
+                    },
+                )
+                assert triggered.status_code == 201
+                events = await bot.get_updates(
+                    marker=0, timeout=0, types=[UpdateType.MESSAGE_CALLBACK]
+                )
+                assert_shape(events, recorded("updates-callback"))
+                event = events["updates"][0]
+                callback_id = event["callback"]["callback_id"]
+                assert event["message"]["body"]["mid"] == callback_post
+                assert (await bot.send_callback(callback_id)).success
+                assert (
+                    await client.get(
+                        f"/__test__/callbacks/{callback_id}", headers=controls
+                    )
+                ).json()["answered"]
+                assert (await bot.delete_message(mid)).success
+                assert (await bot.delete_message(mid)).success
+                assert not (await bot.get_messages(message_ids=[mid])).messages
+        finally:
+            await bot.close_session()

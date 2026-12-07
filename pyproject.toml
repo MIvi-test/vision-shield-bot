@@ -10,6 +10,7 @@ dependencies = [
     "pika==1.4.4",
     "psycopg[binary]==3.3.9",
     "pydantic==2.14.2",
+    "python-multipart==0.0.34",
     "sqlalchemy==2.0.57",
     "uvicorn==0.54.0",
 ]

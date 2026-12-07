@@ -171,6 +171,8 @@ services:
       - no-new-privileges:true
     environment:
       MAX_EMULATOR_TOKEN: ${MAX_EMULATOR_TOKEN:?Set MAX_EMULATOR_TOKEN in .env}
+      MAX_EMULATOR_MANAGEMENT_TOKEN: ${MAX_EMULATOR_MANAGEMENT_TOKEN:-}
+      MAX_EMULATOR_PUBLIC_ORIGIN: ${MAX_EMULATOR_PUBLIC_ORIGIN:-}
     ports:
       - "127.0.0.1:${MAX_EMULATOR_PORT:-8081}:8080"
     healthcheck:

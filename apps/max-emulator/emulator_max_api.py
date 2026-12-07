@@ -1,0 +1,183 @@
+"""HTTP routes used by the MAX SDK and its upload/download clients."""
+
+from collections.abc import Callable
+from typing import Annotated, Literal
+
+from emulator_models import BOT_ID, CallbackAnswer, MaxError, OutgoingMessage, ShortID
+from emulator_state import State, timestamp_ms, user
+from emulator_uploads import read_image
+from fastapi import APIRouter, Depends, Query, Request, Response
+
+ChatQuery = Annotated[int | None, Query(ge=-(2**63), le=2**63 - 1)]
+
+
+def public_origin(request: Request, configured_origin: str | None) -> str:
+    return configured_origin or str(request.base_url).rstrip("/")
+
+
+def bot_router(state: State, authorize: Callable, origin: str | None) -> APIRouter:
+    router = APIRouter(dependencies=[Depends(authorize)])
+
+    @router.get("/me")
+    async def get_me(request: Request):
+        return user(BOT_ID, timestamp_ms(), origin=public_origin(request, origin))
+
+    @router.get("/subscriptions")
+    async def get_subscriptions():
+        return {"subscriptions": []}
+
+    @router.get("/updates")
+    async def get_updates(
+        marker: Annotated[int | None, Query(ge=0, le=2**63 - 1)] = None,
+        limit: Annotated[int, Query(ge=1, le=1000)] = 100,
+        timeout: Annotated[int, Query(ge=0, le=90)] = 30,
+        types: str | None = None,
+    ):
+        return await state.poll(
+            marker, limit, timeout, set(types.split(",")) if types else set()
+        )
+
+    @router.post("/messages")
+    async def send_message(
+        request: Request,
+        body: OutgoingMessage,
+        chat_id: ChatQuery = None,
+        user_id: Annotated[int | None, Query(gt=BOT_ID, le=2**63 - 1)] = None,
+    ):
+        if (chat_id is None) == (user_id is None):
+            raise MaxError(
+                400, "message.recipient", "Provide exactly one of chat_id or user_id"
+            )
+        recipient = chat_id if chat_id is not None else user_id
+        assert recipient is not None
+        async with state.changed:
+            return state.send_message(recipient, body, public_origin(request, origin))
+
+    @router.get("/messages")
+    async def get_messages(
+        chat_id: ChatQuery = None,
+        message_ids: Annotated[
+            str | None, Query(min_length=1, max_length=12_900)
+        ] = None,
+        count: Annotated[int, Query(ge=1, le=100)] = 50,
+        end: Annotated[int | None, Query(alias="from", ge=0)] = None,
+        start: Annotated[int | None, Query(alias="to", ge=0)] = None,
+    ):
+        if (chat_id is None) == (message_ids is None):
+            raise MaxError(
+                400, "message.selector", "Provide exactly one of chat_id or message_ids"
+            )
+        if start is not None and end is not None and end < start:
+            raise MaxError(400, "message.range", "Message time range is inverted")
+        async with state.changed:
+            if chat_id is not None:
+                state.require_access(chat_id, "read_all_messages")
+                messages = state.history(chat_id, start=start, end=end)
+            else:
+                assert message_ids is not None
+                ids = message_ids.split(",")
+                if len(ids) > 100 or any(not item or len(item) > 128 for item in ids):
+                    raise MaxError(400, "message.selector", "Invalid message ID list")
+                messages = state.by_ids(ids)
+            return {"messages": messages[:count]}
+
+    @router.get("/messages/{message_id}")
+    async def get_message(message_id: ShortID):
+        async with state.changed:
+            messages = state.by_ids([message_id])
+            if not messages:
+                raise MaxError(404, "message.not.found", "Unknown message")
+            return messages[0]
+
+    @router.delete("/messages")
+    async def delete_message(
+        message_id: Annotated[str, Query(min_length=1, max_length=128)],
+    ):
+        async with state.changed:
+            return state.delete_message(message_id)
+
+    @router.post("/uploads")
+    async def create_upload(request: Request, type: Literal["image"]):
+        async with state.changed:
+            key = state.uploads.create()
+        return {"url": f"{public_origin(request, origin)}/uploadImage?r={key}"}
+
+    @router.get("/chats/{chat_id}")
+    async def get_chat(chat_id: int, request: Request):
+        async with state.changed:
+            channel = state.channel(chat_id)
+            messages = state.history(chat_id)
+            return {
+                "chat_id": channel.id,
+                "type": channel.type,
+                "status": "active",
+                "last_event_time": messages[0]["timestamp"]
+                if messages
+                else channel.created_at,
+                "participants_count": 2,
+                "is_public": False,
+                "title": channel.title,
+                "owner_id": channel.owner_id,
+                "participants": {str(BOT_ID): 0},
+                "link": f"{public_origin(request, origin)}/chats/{chat_id}",
+                "messages_count": len(messages),
+            }
+
+    @router.get("/chats/{chat_id}/members/me")
+    async def get_membership(chat_id: int, request: Request):
+        async with state.changed:
+            channel = state.channel(chat_id)
+            return {
+                **user(BOT_ID, timestamp_ms(), origin=public_origin(request, origin)),
+                "last_access_time": timestamp_ms(),
+                "join_time": channel.created_at,
+                "is_owner": False,
+                "is_admin": channel.is_admin,
+                "permissions": channel.summary()["permissions"],
+            }
+
+    @router.post("/answers")
+    async def answer_callback(
+        callback_id: Annotated[str, Query(min_length=1, max_length=128)],
+        body: CallbackAnswer | None = None,
+    ):
+        async with state.changed:
+            return state.answer_callback(
+                callback_id, body.notification if body else None
+            )
+
+    return router
+
+
+def file_router(state: State) -> APIRouter:
+    # Capability URLs carry their own credentials. The Bot API key is not needed.
+    router = APIRouter(include_in_schema=False)
+
+    @router.post("/uploadImage")
+    async def upload_image(
+        r: Annotated[str, Query(min_length=1, max_length=128)], request: Request
+    ):
+        async with state.changed:
+            uploads = state.uploads
+            uploads.reserve(r)
+        try:
+            image = await read_image(request)
+            async with state.changed:
+                return uploads.complete(r, image)
+        finally:
+            # All accesses run on the same event loop. This also releases the slot on cancellation.
+            uploads.receiving.discard(r)
+
+    @router.get("/uploaded-media/{file_key}")
+    async def download_image(file_key: ShortID):
+        async with state.changed:
+            file = state.uploads.files.get(file_key)
+        if file is None:
+            raise MaxError(404, "attachment.not.found", "Unknown image")
+        return Response(
+            file.content,
+            media_type=file.media_type,
+            headers={"X-Content-Type-Options": "nosniff"},
+        )
+
+    return router
