@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "id": "CI-06",
+  "description": "Неизвестный исход публикации: before_effect",
+  "target": "compose",
+  "seed": 42,
+  "timeout_ms": 180000,
+  "setup": {
+    "user_id": 2001,
+    "channel_id": -5001,
+    "fixtures": [
+      "mountains.jpg"
+    ],
+    "profile": "publication_timeout"
+  },
+  "steps": [
+    {
+      "action": "send_text",
+      "params": {
+        "text": "/start"
+      }
+    },
+    {
+      "wait_for": {
+        "observation": "notifications.rules_delivered",
+        "op": "eq",
+        "value": true
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "action": "accept_rules"
+    },
+    {
+      "wait_for": {
+        "observation": "backend.consent_recorded",
+        "op": "eq",
+        "value": true
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "action": "send_photo",
+      "params": {
+        "fixture": "mountains.jpg",
+        "ref": "first"
+      }
+    },
+    {
+      "wait_for": {
+        "observation": "first.status",
+        "op": "eq",
+        "value": "review_required"
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "action": "install_fault",
+      "params": {
+        "id": "publication-timeout",
+        "method": "POST",
+        "path": "/messages",
+        "chat_id": -5001,
+        "type": "timeout",
+        "phase": "before_effect",
+        "occurrence": 1,
+        "max_triggers": 1,
+        "delay_ms": 5000
+      }
+    },
+    {
+      "action": "decide",
+      "params": {
+        "ref": "first",
+        "decision": "approve",
+        "reason": "MODERATOR_APPROVED"
+      }
+    },
+    {
+      "wait_for": {
+        "observation": "first.publication_status",
+        "op": "eq",
+        "value": "publication_unknown"
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "action": "observe",
+      "params": {
+        "kind": "publication_retry_window",
+        "ref": "first"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "observation": "first.publication_status",
+      "op": "eq",
+      "value": "publication_unknown"
+    },
+    {
+      "observation": "channel.posts_count",
+      "op": "eq",
+      "value": 0
+    },
+    {
+      "observation": "fault.matched_requests",
+      "op": "eq",
+      "value": 1
+    },
+    {
+      "observation": "fault.triggered_count",
+      "op": "eq",
+      "value": 1
+    }
+  ]
+}

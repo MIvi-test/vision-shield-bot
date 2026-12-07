@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "id": "EMU-03",
+  "description": "Фактическое состояние канала: after_effect",
+  "target": "emulator",
+  "seed": 42,
+  "timeout_ms": 20000,
+  "setup": {
+    "user_id": 2001,
+    "channel_id": -5001,
+    "fixtures": [
+      "mountains.jpg"
+    ]
+  },
+  "steps": [
+    {
+      "action": "upload_photo",
+      "params": {
+        "fixture": "mountains.jpg"
+      }
+    },
+    {
+      "action": "install_fault",
+      "params": {
+        "id": "publication-timeout",
+        "method": "POST",
+        "path": "/messages",
+        "chat_id": -5001,
+        "type": "timeout",
+        "phase": "after_effect",
+        "occurrence": 1,
+        "max_triggers": 1,
+        "delay_ms": 5000
+      }
+    },
+    {
+      "action": "publish_photo",
+      "params": {
+        "expect_error": "client_timeout",
+        "client_timeout_ms": 1000,
+        "client": "http"
+      }
+    },
+    {
+      "action": "observe",
+      "params": {
+        "kind": "channel_history"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "observation": "channel.posts_count",
+      "op": "eq",
+      "value": 1
+    },
+    {
+      "observation": "fault.matched_requests",
+      "op": "eq",
+      "value": 1
+    },
+    {
+      "observation": "fault.triggered_count",
+      "op": "eq",
+      "value": 1
+    }
+  ]
+}

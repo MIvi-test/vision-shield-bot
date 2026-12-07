@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "id": "CI-04",
+  "description": "Разные события с одинаковыми байтами в одной кампании",
+  "target": "compose",
+  "seed": 42,
+  "timeout_ms": 180000,
+  "setup": {
+    "user_id": 2001,
+    "channel_id": -5001,
+    "fixtures": [
+      "mountains.jpg",
+      "mountains-copy.jpg"
+    ]
+  },
+  "steps": [
+    {
+      "action": "send_text",
+      "params": {
+        "text": "/start"
+      }
+    },
+    {
+      "wait_for": {
+        "observation": "notifications.rules_delivered",
+        "op": "eq",
+        "value": true
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "action": "accept_rules"
+    },
+    {
+      "wait_for": {
+        "observation": "backend.consent_recorded",
+        "op": "eq",
+        "value": true
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "action": "send_photo",
+      "params": {
+        "fixture": "mountains.jpg",
+        "ref": "first"
+      }
+    },
+    {
+      "wait_for": {
+        "observation": "first.status",
+        "op": "eq",
+        "value": "review_required"
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "action": "send_photo",
+      "params": {
+        "fixture": "mountains-copy.jpg",
+        "ref": "second"
+      }
+    },
+    {
+      "wait_for": {
+        "observation": "second.status",
+        "op": "eq",
+        "value": "rejected"
+      },
+      "timeout_ms": 30000
+    }
+  ],
+  "assertions": [
+    {
+      "observation": "second.reason",
+      "op": "eq",
+      "value": "DUPLICATE"
+    },
+    {
+      "observation": "second.media_dispatched",
+      "op": "eq",
+      "value": false
+    },
+    {
+      "observation": "first.status",
+      "op": "eq",
+      "value": "review_required"
+    },
+    {
+      "observation": "channel.posts_count",
+      "op": "eq",
+      "value": 0
+    }
+  ]
+}
