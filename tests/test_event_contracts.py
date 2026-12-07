@@ -155,8 +155,8 @@ def set_path(data: dict[str, Any], path: str, value: Any) -> None:
         ("media.completed.webp", "producer", "cv-worker"),
         ("media.rejected.unsupported-format", "payload.reason_codes", ["OFF_TOPIC"]),
         ("media.rejected.unsupported-format", "payload.reason_codes", []),
-        ("media.failed.storage-unavailable", "payload.error.detail", "see https://x.y"),
-        ("media.failed.storage-unavailable", "payload.error.code", "UNKNOWN"),
+        ("media.failed.retries-exhausted", "payload.error.detail", "see https://x.y"),
+        ("media.failed.retries-exhausted", "payload.error.code", "UNKNOWN"),
         ("cv.requested.nature", "payload.image.bucket", "quarantine"),
         ("cv.requested.nature", "payload.policy.cv.thresholds.calibrated", False),
         ("cv.completed.review", "payload.scores.topic", 1.5),
@@ -168,6 +168,22 @@ def test_broken_event_is_rejected(name: str, path: str, value: Any) -> None:
     event = example(name)
     set_path(event, path, value)
     assert event_errors(event), f"{name}: {path}={value!r} должен отклоняться"
+
+
+@pytest.mark.parametrize(
+    ("stage", "specific_code"), [("media", "ACCESS_DENIED"), ("cv", "INVALID_TASK")]
+)
+def test_failed_accepts_exhaustion_and_specific_errors(
+    stage: str, specific_code: str
+) -> None:
+    event = example(f"{stage}.failed.retries-exhausted")
+    assert event["payload"]["error"]["code"] == "RETRIES_EXHAUSTED"
+    assert event_errors(event) == []
+    event["payload"]["error"] = {
+        "code": specific_code,
+        "detail": "classified by worker",
+    }
+    assert event_errors(event) == []
 
 
 def test_missing_operation_id_is_rejected() -> None:

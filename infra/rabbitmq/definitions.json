@@ -1,0 +1,832 @@
+{
+  "exchanges": [
+    {
+      "name": "vision.tasks",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "vision.retry",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": true,
+      "arguments": {}
+    },
+    {
+      "name": "vision.results",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "vision.dead",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ],
+  "queues": [
+    {
+      "name": "fetch.tasks.1",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "fetch.tasks.2",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "fetch.tasks.3",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "fetch.delay.5s",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "fetch.delay.30s",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "fetch.dlq",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "media.tasks.1",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "media.tasks.2",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "media.tasks.3",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "media.delay.10s",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "media.delay.50s",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "media.exhausted",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "media.dlq",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "cv.tasks.1",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "cv.tasks.2",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "cv.tasks.3",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "cv.delay.10s",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "cv.delay.50s",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "cv.exhausted",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "cv.dlq",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "backend.results.1",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "backend.results.2",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "backend.results.3",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "backend.delay.5s",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "backend.delay.30s",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "backend.dlq",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    }
+  ],
+  "bindings": [
+    {
+      "source": "vision.retry",
+      "destination": "fetch.tasks.2",
+      "destination_type": "queue",
+      "routing_key": "fetch.tasks.2",
+      "arguments": {}
+    },
+    {
+      "source": "vision.retry",
+      "destination": "fetch.tasks.3",
+      "destination_type": "queue",
+      "routing_key": "fetch.tasks.3",
+      "arguments": {}
+    },
+    {
+      "source": "vision.retry",
+      "destination": "fetch.delay.5s",
+      "destination_type": "queue",
+      "routing_key": "fetch.5s",
+      "arguments": {}
+    },
+    {
+      "source": "vision.retry",
+      "destination": "fetch.delay.30s",
+      "destination_type": "queue",
+      "routing_key": "fetch.30s",
+      "arguments": {}
+    },
+    {
+      "source": "vision.dead",
+      "destination": "fetch.dlq",
+      "destination_type": "queue",
+      "routing_key": "fetch.dead",
+      "arguments": {}
+    },
+    {
+      "source": "vision.tasks",
+      "destination": "fetch.tasks.1",
+      "destination_type": "queue",
+      "routing_key": "fetch.task",
+      "arguments": {}
+    },
+    {
+      "source": "vision.retry",
+      "destination": "media.tasks.2",
+      "destination_type": "queue",
+      "routing_key": "media.tasks.2",
+      "arguments": {}
+    },
+    {
+      "source": "vision.retry",
+      "destination": "media.tasks.3",
+      "destination_type": "queue",
+      "routing_key": "media.tasks.3",
+      "arguments": {}
+    },
+    {
+      "source": "vision.retry",
+      "destination": "media.delay.10s",
+      "destination_type": "queue",
+      "routing_key": "media.10s",
+      "arguments": {}
+    },
+    {
+      "source": "vision.retry",
+      "destination": "media.delay.50s",
+      "destination_type": "queue",
+      "routing_key": "media.50s",
+      "arguments": {}
+    },
+    {
+      "source": "vision.retry",
+      "destination": "media.exhausted",
+      "destination_type": "queue",
+      "routing_key": "media.exhausted",
+      "arguments": {}
+    },
+    {
+      "source": "vision.dead",
+      "destination": "media.dlq",
+      "destination_type": "queue",
+      "routing_key": "media.dead",
+      "arguments": {}
+    },
+    {
+      "source": "vision.tasks",
+      "destination": "media.tasks.1",
+      "destination_type": "queue",
+      "routing_key": "media.task",
+      "arguments": {}
+    },
+    {
+      "source": "vision.retry",
+      "destination": "cv.tasks.2",
+      "destination_type": "queue",
+      "routing_key": "cv.tasks.2",
+      "arguments": {}
+    },
+    {
+      "source": "vision.retry",
+      "destination": "cv.tasks.3",
+      "destination_type": "queue",
+      "routing_key": "cv.tasks.3",
+      "arguments": {}
+    },
+    {
+      "source": "vision.retry",
+      "destination": "cv.delay.10s",
+      "destination_type": "queue",
+      "routing_key": "cv.10s",
+      "arguments": {}
+    },
+    {
+      "source": "vision.retry",
+      "destination": "cv.delay.50s",
+      "destination_type": "queue",
+      "routing_key": "cv.50s",
+      "arguments": {}
+    },
+    {
+      "source": "vision.retry",
+      "destination": "cv.exhausted",
+      "destination_type": "queue",
+      "routing_key": "cv.exhausted",
+      "arguments": {}
+    },
+    {
+      "source": "vision.dead",
+      "destination": "cv.dlq",
+      "destination_type": "queue",
+      "routing_key": "cv.dead",
+      "arguments": {}
+    },
+    {
+      "source": "vision.tasks",
+      "destination": "cv.tasks.1",
+      "destination_type": "queue",
+      "routing_key": "cv.task",
+      "arguments": {}
+    },
+    {
+      "source": "vision.retry",
+      "destination": "backend.results.2",
+      "destination_type": "queue",
+      "routing_key": "backend.results.2",
+      "arguments": {}
+    },
+    {
+      "source": "vision.retry",
+      "destination": "backend.results.3",
+      "destination_type": "queue",
+      "routing_key": "backend.results.3",
+      "arguments": {}
+    },
+    {
+      "source": "vision.retry",
+      "destination": "backend.delay.5s",
+      "destination_type": "queue",
+      "routing_key": "backend.5s",
+      "arguments": {}
+    },
+    {
+      "source": "vision.retry",
+      "destination": "backend.delay.30s",
+      "destination_type": "queue",
+      "routing_key": "backend.30s",
+      "arguments": {}
+    },
+    {
+      "source": "vision.dead",
+      "destination": "backend.dlq",
+      "destination_type": "queue",
+      "routing_key": "backend.dead",
+      "arguments": {}
+    },
+    {
+      "source": "vision.results",
+      "destination": "backend.results.1",
+      "destination_type": "queue",
+      "routing_key": "media.completed",
+      "arguments": {}
+    },
+    {
+      "source": "vision.results",
+      "destination": "backend.results.1",
+      "destination_type": "queue",
+      "routing_key": "media.rejected",
+      "arguments": {}
+    },
+    {
+      "source": "vision.results",
+      "destination": "backend.results.1",
+      "destination_type": "queue",
+      "routing_key": "media.failed",
+      "arguments": {}
+    },
+    {
+      "source": "vision.results",
+      "destination": "backend.results.1",
+      "destination_type": "queue",
+      "routing_key": "cv.completed",
+      "arguments": {}
+    },
+    {
+      "source": "vision.results",
+      "destination": "backend.results.1",
+      "destination_type": "queue",
+      "routing_key": "cv.failed",
+      "arguments": {}
+    }
+  ],
+  "policies": [
+    {
+      "name": "fetch.tasks.1",
+      "pattern": "^fetch\\.tasks\\.1$",
+      "apply-to": "quorum_queues",
+      "priority": 10,
+      "definition": {
+        "overflow": "reject-publish",
+        "max-length": 512,
+        "max-length-bytes": 4194304,
+        "dead-letter-strategy": "at-least-once",
+        "dead-letter-exchange": "vision.retry",
+        "dead-letter-routing-key": "fetch.5s",
+        "delivery-limit": 10
+      }
+    },
+    {
+      "name": "fetch.tasks.2",
+      "pattern": "^fetch\\.tasks\\.2$",
+      "apply-to": "quorum_queues",
+      "priority": 10,
+      "definition": {
+        "overflow": "reject-publish",
+        "max-length": 512,
+        "max-length-bytes": 4194304,
+        "dead-letter-strategy": "at-least-once",
+        "dead-letter-exchange": "vision.retry",
+        "dead-letter-routing-key": "fetch.30s",
+        "delivery-limit": 10
+      }
+    },
+    {
+      "name": "fetch.tasks.3",
+      "pattern": "^fetch\\.tasks\\.3$",
+      "apply-to": "quorum_queues",
+      "priority": 10,
+      "definition": {
+        "overflow": "reject-publish",
+        "max-length": 512,
+        "max-length-bytes": 4194304,
+        "dead-letter-strategy": "at-least-once",
+        "dead-letter-exchange": "vision.dead",
+        "dead-letter-routing-key": "fetch.dead",
+        "delivery-limit": 10
+      }
+    },
+    {
+      "name": "fetch.delay.5s",
+      "pattern": "^fetch\\.delay\\.5s$",
+      "apply-to": "quorum_queues",
+      "priority": 10,
+      "definition": {
+        "overflow": "reject-publish",
+        "max-length": 256,
+        "max-length-bytes": 2097152,
+        "dead-letter-strategy": "at-least-once",
+        "dead-letter-exchange": "vision.retry",
+        "dead-letter-routing-key": "fetch.tasks.2",
+        "message-ttl": 5000
+      }
+    },
+    {
+      "name": "fetch.delay.30s",
+      "pattern": "^fetch\\.delay\\.30s$",
+      "apply-to": "quorum_queues",
+      "priority": 10,
+      "definition": {
+        "overflow": "reject-publish",
+        "max-length": 256,
+        "max-length-bytes": 2097152,
+        "dead-letter-strategy": "at-least-once",
+        "dead-letter-exchange": "vision.retry",
+        "dead-letter-routing-key": "fetch.tasks.3",
+        "message-ttl": 30000
+      }
+    },
+    {
+      "name": "fetch.dlq",
+      "pattern": "^fetch\\.dlq$",
+      "apply-to": "quorum_queues",
+      "priority": 10,
+      "definition": {
+        "overflow": "reject-publish",
+        "max-length": 256,
+        "max-length-bytes": 2097152,
+        "delivery-limit": -1
+      }
+    },
+    {
+      "name": "media.tasks.1",
+      "pattern": "^media\\.tasks\\.1$",
+      "apply-to": "quorum_queues",
+      "priority": 10,
+      "definition": {
+        "overflow": "reject-publish",
+        "max-length": 512,
+        "max-length-bytes": 4194304,
+        "dead-letter-strategy": "at-least-once",
+        "dead-letter-exchange": "vision.retry",
+        "dead-letter-routing-key": "media.10s",
+        "delivery-limit": 3
+      }
+    },
+    {
+      "name": "media.tasks.2",
+      "pattern": "^media\\.tasks\\.2$",
+      "apply-to": "quorum_queues",
+      "priority": 10,
+      "definition": {
+        "overflow": "reject-publish",
+        "max-length": 512,
+        "max-length-bytes": 4194304,
+        "dead-letter-strategy": "at-least-once",
+        "dead-letter-exchange": "vision.retry",
+        "dead-letter-routing-key": "media.50s",
+        "delivery-limit": 3
+      }
+    },
+    {
+      "name": "media.tasks.3",
+      "pattern": "^media\\.tasks\\.3$",
+      "apply-to": "quorum_queues",
+      "priority": 10,
+      "definition": {
+        "overflow": "reject-publish",
+        "max-length": 512,
+        "max-length-bytes": 4194304,
+        "dead-letter-strategy": "at-least-once",
+        "dead-letter-exchange": "vision.retry",
+        "dead-letter-routing-key": "media.exhausted",
+        "delivery-limit": 3
+      }
+    },
+    {
+      "name": "media.delay.10s",
+      "pattern": "^media\\.delay\\.10s$",
+      "apply-to": "quorum_queues",
+      "priority": 10,
+      "definition": {
+        "overflow": "reject-publish",
+        "max-length": 256,
+        "max-length-bytes": 2097152,
+        "dead-letter-strategy": "at-least-once",
+        "dead-letter-exchange": "vision.retry",
+        "dead-letter-routing-key": "media.tasks.2",
+        "message-ttl": 10000
+      }
+    },
+    {
+      "name": "media.delay.50s",
+      "pattern": "^media\\.delay\\.50s$",
+      "apply-to": "quorum_queues",
+      "priority": 10,
+      "definition": {
+        "overflow": "reject-publish",
+        "max-length": 256,
+        "max-length-bytes": 2097152,
+        "dead-letter-strategy": "at-least-once",
+        "dead-letter-exchange": "vision.retry",
+        "dead-letter-routing-key": "media.tasks.3",
+        "message-ttl": 50000
+      }
+    },
+    {
+      "name": "media.exhausted",
+      "pattern": "^media\\.exhausted$",
+      "apply-to": "quorum_queues",
+      "priority": 10,
+      "definition": {
+        "overflow": "reject-publish",
+        "max-length": 256,
+        "max-length-bytes": 2097152,
+        "delivery-limit": -1
+      }
+    },
+    {
+      "name": "media.dlq",
+      "pattern": "^media\\.dlq$",
+      "apply-to": "quorum_queues",
+      "priority": 10,
+      "definition": {
+        "overflow": "reject-publish",
+        "max-length": 256,
+        "max-length-bytes": 2097152,
+        "delivery-limit": -1
+      }
+    },
+    {
+      "name": "cv.tasks.1",
+      "pattern": "^cv\\.tasks\\.1$",
+      "apply-to": "quorum_queues",
+      "priority": 10,
+      "definition": {
+        "overflow": "reject-publish",
+        "max-length": 512,
+        "max-length-bytes": 4194304,
+        "dead-letter-strategy": "at-least-once",
+        "dead-letter-exchange": "vision.retry",
+        "dead-letter-routing-key": "cv.10s",
+        "delivery-limit": 3
+      }
+    },
+    {
+      "name": "cv.tasks.2",
+      "pattern": "^cv\\.tasks\\.2$",
+      "apply-to": "quorum_queues",
+      "priority": 10,
+      "definition": {
+        "overflow": "reject-publish",
+        "max-length": 512,
+        "max-length-bytes": 4194304,
+        "dead-letter-strategy": "at-least-once",
+        "dead-letter-exchange": "vision.retry",
+        "dead-letter-routing-key": "cv.50s",
+        "delivery-limit": 3
+      }
+    },
+    {
+      "name": "cv.tasks.3",
+      "pattern": "^cv\\.tasks\\.3$",
+      "apply-to": "quorum_queues",
+      "priority": 10,
+      "definition": {
+        "overflow": "reject-publish",
+        "max-length": 512,
+        "max-length-bytes": 4194304,
+        "dead-letter-strategy": "at-least-once",
+        "dead-letter-exchange": "vision.retry",
+        "dead-letter-routing-key": "cv.exhausted",
+        "delivery-limit": 3
+      }
+    },
+    {
+      "name": "cv.delay.10s",
+      "pattern": "^cv\\.delay\\.10s$",
+      "apply-to": "quorum_queues",
+      "priority": 10,
+      "definition": {
+        "overflow": "reject-publish",
+        "max-length": 256,
+        "max-length-bytes": 2097152,
+        "dead-letter-strategy": "at-least-once",
+        "dead-letter-exchange": "vision.retry",
+        "dead-letter-routing-key": "cv.tasks.2",
+        "message-ttl": 10000
+      }
+    },
+    {
+      "name": "cv.delay.50s",
+      "pattern": "^cv\\.delay\\.50s$",
+      "apply-to": "quorum_queues",
+      "priority": 10,
+      "definition": {
+        "overflow": "reject-publish",
+        "max-length": 256,
+        "max-length-bytes": 2097152,
+        "dead-letter-strategy": "at-least-once",
+        "dead-letter-exchange": "vision.retry",
+        "dead-letter-routing-key": "cv.tasks.3",
+        "message-ttl": 50000
+      }
+    },
+    {
+      "name": "cv.exhausted",
+      "pattern": "^cv\\.exhausted$",
+      "apply-to": "quorum_queues",
+      "priority": 10,
+      "definition": {
+        "overflow": "reject-publish",
+        "max-length": 256,
+        "max-length-bytes": 2097152,
+        "delivery-limit": -1
+      }
+    },
+    {
+      "name": "cv.dlq",
+      "pattern": "^cv\\.dlq$",
+      "apply-to": "quorum_queues",
+      "priority": 10,
+      "definition": {
+        "overflow": "reject-publish",
+        "max-length": 256,
+        "max-length-bytes": 2097152,
+        "delivery-limit": -1
+      }
+    },
+    {
+      "name": "backend.results.1",
+      "pattern": "^backend\\.results\\.1$",
+      "apply-to": "quorum_queues",
+      "priority": 10,
+      "definition": {
+        "overflow": "reject-publish",
+        "max-length": 512,
+        "max-length-bytes": 4194304,
+        "dead-letter-strategy": "at-least-once",
+        "dead-letter-exchange": "vision.retry",
+        "dead-letter-routing-key": "backend.5s",
+        "delivery-limit": 10
+      }
+    },
+    {
+      "name": "backend.results.2",
+      "pattern": "^backend\\.results\\.2$",
+      "apply-to": "quorum_queues",
+      "priority": 10,
+      "definition": {
+        "overflow": "reject-publish",
+        "max-length": 512,
+        "max-length-bytes": 4194304,
+        "dead-letter-strategy": "at-least-once",
+        "dead-letter-exchange": "vision.retry",
+        "dead-letter-routing-key": "backend.30s",
+        "delivery-limit": 10
+      }
+    },
+    {
+      "name": "backend.results.3",
+      "pattern": "^backend\\.results\\.3$",
+      "apply-to": "quorum_queues",
+      "priority": 10,
+      "definition": {
+        "overflow": "reject-publish",
+        "max-length": 512,
+        "max-length-bytes": 4194304,
+        "dead-letter-strategy": "at-least-once",
+        "dead-letter-exchange": "vision.dead",
+        "dead-letter-routing-key": "backend.dead",
+        "delivery-limit": 10
+      }
+    },
+    {
+      "name": "backend.delay.5s",
+      "pattern": "^backend\\.delay\\.5s$",
+      "apply-to": "quorum_queues",
+      "priority": 10,
+      "definition": {
+        "overflow": "reject-publish",
+        "max-length": 256,
+        "max-length-bytes": 2097152,
+        "dead-letter-strategy": "at-least-once",
+        "dead-letter-exchange": "vision.retry",
+        "dead-letter-routing-key": "backend.results.2",
+        "message-ttl": 5000
+      }
+    },
+    {
+      "name": "backend.delay.30s",
+      "pattern": "^backend\\.delay\\.30s$",
+      "apply-to": "quorum_queues",
+      "priority": 10,
+      "definition": {
+        "overflow": "reject-publish",
+        "max-length": 256,
+        "max-length-bytes": 2097152,
+        "dead-letter-strategy": "at-least-once",
+        "dead-letter-exchange": "vision.retry",
+        "dead-letter-routing-key": "backend.results.3",
+        "message-ttl": 30000
+      }
+    },
+    {
+      "name": "backend.dlq",
+      "pattern": "^backend\\.dlq$",
+      "apply-to": "quorum_queues",
+      "priority": 10,
+      "definition": {
+        "overflow": "reject-publish",
+        "max-length": 256,
+        "max-length-bytes": 2097152,
+        "delivery-limit": -1
+      }
+    }
+  ]
+}

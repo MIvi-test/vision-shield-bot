@@ -49,8 +49,9 @@ jobs:
 
       - name: Validate Compose configuration
         run: |
-          export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
-          export RABBITMQ_PASSWORD="$(openssl rand -hex 24)"
+          while IFS= read -r key; do
+            export "$key=$(openssl rand -hex 24)"
+          done < <(sed -nE 's/^((POSTGRES|RABBITMQ|MINIO|REDIS)_[A-Z_]*PASSWORD)=$/\1/p' .env.example)
           export MAX_EMULATOR_TOKEN="$(openssl rand -hex 24)"
           docker compose config --quiet
 
@@ -89,6 +90,11 @@ jobs:
         with:
           python-version: '3.14'
 
+      - name: Verify the RabbitMQ retry topology
+        run: |
+          python -m pip install uv==0.13.6
+          uv run --locked python infra/scripts/smoke_rabbitmq.py
+
       - name: Build images and run disposable Compose smoke test
         run: python infra/scripts/smoke_compose.py --sprint-one --browser
 
@@ -97,9 +103,22 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: compose-smoke-${{ github.run_id }}-${{ github.run_attempt }}
-          path: tmp/compose-smoke/
+          path: |
+            tmp/compose-smoke/
+            tmp/rabbitmq-smoke/
           if-no-files-found: warn
           retention-days: 7
+
+  pipeline-smoke:
+    name: Pipeline Compose smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify pipeline storage and worker isolation
+        run: python infra/scripts/smoke_pipeline.py
 
   frontend:
     name: Frontend build
