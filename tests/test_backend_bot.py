@@ -1,10 +1,14 @@
 import asyncio
+import json
 import socket
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
 import uvicorn
-from backend.polling import MockPollingBot, create_mock_bot
+from backend.inbox import normalize_message
+from backend.polling import MockPollingBot, create_bot, create_mock_bot, source_id
 from max_emulator import LOCAL_TOKEN, create_app
 from maxapi import Bot
 
@@ -96,3 +100,42 @@ def test_rejects_non_emulator_addresses(monkeypatch, url):
     monkeypatch.setenv("MAX_API_BASE_URL", url)
     with pytest.raises(ValueError):
         create_mock_bot()
+
+
+def test_real_polling_uses_only_official_endpoint(monkeypatch):
+    monkeypatch.setenv("MAX_MODE", "polling")
+    monkeypatch.setenv("MAX_BOT_TOKEN", "test-token")
+    monkeypatch.setenv("MAX_API_BASE_URL", "http://localhost:8081")
+    bot = create_bot()
+    assert bot.api_url == "https://platform-api2.max.ru"
+    assert bot.default_connection.max_retries == 0
+
+
+def test_real_polling_requires_token_and_separate_source(monkeypatch):
+    monkeypatch.setenv("MAX_MODE", "polling")
+    monkeypatch.delenv("MAX_BOT_TOKEN", raising=False)
+    with pytest.raises(ValueError, match="MAX_BOT_TOKEN"):
+        create_bot()
+    monkeypatch.setenv("MAX_SOURCE_ID", "mock-local")
+    with pytest.raises(ValueError, match="MAX_SOURCE_ID"):
+        source_id()
+    monkeypatch.setenv("MAX_SOURCE_ID", "real-test-bot")
+    assert source_id() == "real-test-bot"
+
+
+@pytest.mark.anyio
+async def test_real_initial_marker_and_empty_response():
+    bot = Mock(spec=Bot)
+    bot.get_updates = AsyncMock(return_value={"updates": [], "marker": None})
+    assert await MockPollingBot(bot).poll_once(None, timeout=0) is None
+    assert bot.get_updates.call_args.kwargs["marker"] is None
+
+
+@pytest.mark.parametrize("name", ["updates-text.json", "updates-image.json"])
+def test_recorded_real_max_events_normalize(name):
+    fixture = Path(__file__).parents[1] / "packages/contracts/max/fixtures" / name
+    body = json.loads(fixture.read_text())["body"]
+    message = normalize_message(body["updates"][0])
+    assert message.message_id
+    assert message.chat_id is not None
+    assert message.has_photo == (name == "updates-image.json")

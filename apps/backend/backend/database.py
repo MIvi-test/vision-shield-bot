@@ -5,6 +5,7 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     CheckConstraint,
@@ -78,7 +79,7 @@ class PollingCursor(Base):
 
     source_id: Mapped[str] = mapped_column(String(128), primary_key=True)
     bot_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    marker: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    marker: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
 
 class InboxEvent(Base):
@@ -256,6 +257,93 @@ class AuditEvent(Base):
     reason_code: Mapped[str | None] = mapped_column(String(64))
     actor: Mapped[str] = mapped_column(String(16), nullable=False)
     actor_id: Mapped[UUID | None] = mapped_column(Uuid)
+
+
+class MediaOperation(Base):
+    __tablename__ = "media_operations"
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    submission_id: Mapped[UUID] = mapped_column(
+        ForeignKey("submissions.id"), nullable=False
+    )
+    asset_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    request_event_id: Mapped[UUID] = mapped_column(Uuid, unique=True, nullable=False)
+    profile_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    target_key: Mapped[str] = mapped_column(String(256), nullable=False)
+    state: Mapped[str] = mapped_column(String(32), nullable=False)
+    sanitized_sha256: Mapped[str | None] = mapped_column(String(64))
+    sanitized_size: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class ProcessedEvent(Base):
+    __tablename__ = "processed_events"
+    consumer: Mapped[str] = mapped_column(String(64), primary_key=True)
+    event_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    processed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+
+
+class MediaAsset(Base):
+    __tablename__ = "media_assets"
+    __table_args__ = (
+        UniqueConstraint("campaign_id", "sha256", name="uq_media_campaign_sha"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    campaign_id: Mapped[UUID] = mapped_column(
+        ForeignKey("campaigns.id"), nullable=False
+    )
+    submission_id: Mapped[UUID] = mapped_column(
+        ForeignKey("submissions.id"), unique=True, nullable=False
+    )
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    quarantine_key: Mapped[str] = mapped_column(String(256), nullable=False)
+
+
+class MediaOutbox(Base):
+    __tablename__ = "media_outbox"
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    event_id: Mapped[UUID] = mapped_column(Uuid, unique=True, nullable=False)
+    operation_id: Mapped[UUID] = mapped_column(
+        ForeignKey("media_operations.id"), unique=True, nullable=False
+    )
+    event: Mapped[dict] = mapped_column(JSON, nullable=False)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class DecisionNotification(Base):
+    __tablename__ = "decision_notifications"
+    __table_args__ = (
+        CheckConstraint(
+            "state IN ('pending', 'sending', 'sent', 'unknown')",
+            name="ck_decision_notification_state",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    submission_id: Mapped[UUID] = mapped_column(
+        ForeignKey("submissions.id"), unique=True, nullable=False
+    )
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+
+
+class PublicationOperation(Base):
+    __tablename__ = "publication_operations"
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    submission_id: Mapped[UUID] = mapped_column(
+        ForeignKey("submissions.id"), unique=True, nullable=False
+    )
+    media_operation_id: Mapped[UUID] = mapped_column(
+        ForeignKey("media_operations.id"), nullable=False
+    )
+    state: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    message_id: Mapped[str | None] = mapped_column(String(256))
 
 
 def database_engine():

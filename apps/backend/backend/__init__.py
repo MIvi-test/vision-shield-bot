@@ -19,12 +19,31 @@ class HealthResponse(BaseModel):
     status: str
 
 
-def create_app(*, engine=None, allowed_origins=None, secure_cookie=None) -> FastAPI:
+def create_app(
+    *, engine=None, allowed_origins=None, secure_cookie=None, preview_client=None
+) -> FastAPI:
+    if (
+        preview_client is None
+        and os.getenv("BACKEND_PREVIEW_ENABLED", "false") == "true"
+    ):
+        from backend.quarantine import object_client
+
+        preview_client = object_client(
+            os.environ["BACKEND_PREVIEW_ENDPOINT"],
+            os.environ["BACKEND_PREVIEW_ACCESS_KEY"],
+            os.environ["BACKEND_PREVIEW_SECRET_KEY"],
+        )
+        owns_preview_client = True
+    else:
+        owns_preview_client = False
+
     @asynccontextmanager
     async def lifespan(app):
         yield
         if engine is None and app.state.engine is not None:
             app.state.engine.dispose()
+        if owns_preview_client and preview_client is not None:
+            preview_client.close()
 
     app = FastAPI(title="Vision Shield Backend", version="0.1.0", lifespan=lifespan)
     app.state.engine = engine
@@ -84,7 +103,7 @@ def create_app(*, engine=None, allowed_origins=None, secure_cookie=None) -> Fast
         if secure_cookie is not None
         else os.getenv("BACKEND_COOKIE_SECURE", "true") != "false"
     )
-    app.include_router(router(session_dependency, allowed, secure))
+    app.include_router(router(session_dependency, allowed, secure, preview_client))
 
     @app.get("/health/live", response_model=HealthResponse)
     async def liveness() -> HealthResponse:
