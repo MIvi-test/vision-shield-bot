@@ -1,0 +1,8 @@
+*.bin binary
+*.bmp binary
+*.gif binary
+*.jpg binary
+*.png binary
+*.tiff binary
+*.webp binary
+*.zip binary
