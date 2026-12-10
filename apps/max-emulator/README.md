@@ -108,8 +108,19 @@ curl -sS http://localhost:8081/__test__/outgoing \
 
 ## Каналы и загрузка фото в S2-12
 
-Перед запуском локального процесса экспортируйте две переменные.
-В Compose их можно задать в `.env`.
+Локальную проверку через MAX SDK можно запустить из корня репозитория.
+
+```bash
+uv run --locked pytest -q tests/test_max_emulator.py::test_maxapi_upload_publish_read_callback_and_delete_over_http
+```
+
+Этот же тест входит в Python-проверки CI. Pytest сам поднимает эмулятор на
+свободном порту `127.0.0.1`, создаёт канал, загружает тестовое фото, проверяет
+публикацию, чтение истории, callback и удаление. В конце тест останавливает
+сервер. Для проверки достаточно зависимостей проекта.
+
+Для ручных запросов к Management API перед запуском эмулятора экспортируйте
+две переменные. В Compose их можно задать в `.env`.
 
 ```bash
 export MAX_EMULATOR_MANAGEMENT_TOKEN="$(openssl rand -hex 24)"
@@ -132,36 +143,6 @@ curl -sS http://127.0.0.1:8081/__test__/channels \
   -H "X-Emulator-Token: $MAX_EMULATOR_MANAGEMENT_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"chat_id":-5001,"title":"Nature"}'
-```
-
-Передайте файл через штатный SDK. Пример запускается из корня репозитория
-с экспортированным `MAX_EMULATOR_TOKEN`.
-
-```python
-import asyncio
-import os
-from pathlib import Path
-
-from maxapi import Bot
-from maxapi.types.input_media import InputMediaBuffer
-
-
-async def main():
-    bot = Bot(token=os.environ["MAX_EMULATOR_TOKEN"], auto_requests=False)
-    bot.set_api_url("http://127.0.0.1:8081")
-    try:
-        photo = Path("apps/max-emulator/assets/seedling.png").read_bytes()
-        attachment = await bot.upload_media(
-            InputMediaBuffer(photo, filename="seedling", type="image")
-        )
-        await bot.send_message(chat_id=-5001, text="Nature", attachments=[attachment])
-        history = await bot.get_messages(chat_id=-5001)
-        print(len(history.messages))
-    finally:
-        await bot.close_session()
-
-
-asyncio.run(main())
 ```
 
 Служебное чтение `GET /__test__/channels/-5001/messages` показывает фактические
@@ -239,32 +220,15 @@ origin изолированного сервиса со служебным ма�
 `409 marker.expired`. Нижняя граница `oldest_marker` доступна в
 `GET /__test__/state`. [Формы запросов и правила доставки](../../packages/contracts/max/emulator.md#каталог-файлов-s2-13).
 
-## Подключение maxapi и передача Dev2
+## Подключение Backend
 
-Настройки адаптера Backend при запуске обоих процессов на хосте.
+Если Backend и эмулятор запущены на хосте, задайте в окружении процесса бота
+`MAX_MODE=mock` и `MAX_API_BASE_URL=http://127.0.0.1:8081`. Передайте ему тот же
+синтетический `MAX_EMULATOR_TOKEN`, который использует эмулятор. Адаптер Backend
+сам создаёт клиент `maxapi` с этими настройками.
 
-```dotenv
-MAX_MODE=mock
-MAX_API_BASE_URL=http://localhost:8081
-```
-
-На стороне SDK используется токен из окружения.
-
-```python
-import os
-
-from maxapi import Bot
-
-bot = Bot(token=os.environ["MAX_EMULATOR_TOKEN"], auto_requests=False)
-bot.set_api_url("http://localhost:8081")
-```
-
-`auto_requests=False` отключает дополнительную загрузку чата для событий v0.
-Отправитель, адресат и вложения доступны в самом событии.
-В mock-режиме Dev2 должен выбрать синтетический токен вместо настоящего
-`MAX_BOT_TOKEN`, направить SDK на `MAX_API_BASE_URL` и обеспечить обработку
-и сохранение `marker` согласно [contracts.md](../../docs/contracts.md).
-Приёмка первого пути с Backend описана в [S1-16](../../docs/results/sprint1-acceptance.md).
+Команды запуска бота и проверки обмена сообщениями приведены в
+[README Backend](../backend/README.md).
 
 ## Проверки и статус
 
