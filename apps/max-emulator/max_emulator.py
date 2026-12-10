@@ -3,22 +3,19 @@
 import os
 from collections.abc import Callable, Coroutine
 from contextlib import asynccontextmanager
-from pathlib import Path
 from secrets import compare_digest
 from typing import Annotated, Any
 from urllib.parse import urlsplit
 
 from emulator_management import management_router
 from emulator_max_api import bot_router, file_router
-from emulator_models import MaxError
+from emulator_models import ErrorResponse, MaxError
 from emulator_state import State
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import APIKeyHeader
-from fastapi.staticfiles import StaticFiles
-
-LOCAL_TOKEN = "local-emulator-token"
-LEGACY_ERRORS = {"marker.invalid", "message.recipient", "chat.not.found"}
+from starlette.exceptions import HTTPException
 
 
 def _authorization(
@@ -29,7 +26,7 @@ def _authorization(
 
     async def authorize(value: Annotated[str | None, Depends(key_header)]):
         if value is None or not compare_digest(value.encode(), expected_bytes):
-            raise HTTPException(401, "Invalid emulator token")
+            raise MaxError(401, "auth.invalid", "Invalid emulator token")
 
     return authorize
 
@@ -60,8 +57,14 @@ def create_app(
     public_origin: str | None = None,
     witness_origin: str | None = None,
 ) -> FastAPI:
-    expected_token = token or os.environ.get("MAX_EMULATOR_TOKEN") or LOCAL_TOKEN
+    expected_token = token or os.environ.get("MAX_EMULATOR_TOKEN")
     control_token = management_token or os.environ.get("MAX_EMULATOR_MANAGEMENT_TOKEN")
+    if not expected_token:
+        raise ValueError("Set MAX_EMULATOR_TOKEN")
+    if not control_token:
+        raise ValueError("Set MAX_EMULATOR_MANAGEMENT_TOKEN")
+    if control_token == expected_token:
+        raise ValueError("MAX Bot API and management credentials must differ")
     origin = _validate_origin(
         public_origin or os.environ.get("MAX_EMULATOR_PUBLIC_ORIGIN"),
         "MAX_EMULATOR_PUBLIC_ORIGIN",
@@ -70,18 +73,12 @@ def create_app(
         witness_origin or os.environ.get("MAX_EMULATOR_WITNESS_ORIGIN"),
         "MAX_EMULATOR_WITNESS_ORIGIN",
     )
-    if control_token and control_token == expected_token:
-        raise ValueError("MAX Bot API and management credentials must differ")
-    if control_token and origin is None:
-        raise ValueError(
-            "Set MAX_EMULATOR_PUBLIC_ORIGIN when enabling extended management"
-        )
-    state = State(extended=bool(control_token), witness_origin=witness)
+    if origin is None:
+        raise ValueError("Set MAX_EMULATOR_PUBLIC_ORIGIN")
+    state = State(witness_origin=witness)
     bot_auth = _authorization(expected_token, "EmulatorToken", "Authorization")
-    management_auth = (
-        _authorization(control_token, "EmulatorManagementToken", "X-Emulator-Token")
-        if control_token
-        else bot_auth
+    management_auth = _authorization(
+        control_token, "EmulatorManagementToken", "X-Emulator-Token"
     )
 
     @asynccontextmanager
@@ -91,24 +88,37 @@ def create_app(
         finally:
             state.fixtures.close()
 
-    app = FastAPI(title="MAX emulator", lifespan=lifespan)
+    app = FastAPI(
+        title="MAX emulator",
+        lifespan=lifespan,
+        responses={401: {"model": ErrorResponse}, 422: {"model": ErrorResponse}},
+    )
 
     @app.exception_handler(MaxError)
     async def max_error_handler(request: Request, error: MaxError):
-        if not control_token and error.code in LEGACY_ERRORS:
-            return JSONResponse({"detail": str(error)}, status_code=error.status)
         return JSONResponse(
             {"code": error.code, "message": str(error)}, status_code=error.status
         )
 
+    @app.exception_handler(HTTPException)
+    async def http_error_handler(request: Request, error: HTTPException):
+        return JSONResponse(
+            {"code": "http.error", "message": str(error.detail)},
+            status_code=error.status_code,
+            headers=error.headers,
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error_handler(request: Request, error: RequestValidationError):
+        return JSONResponse(
+            {
+                "code": "request.invalid",
+                "message": "Invalid request parameters or body",
+            },
+            status_code=422,
+        )
+
     app.include_router(bot_router(state, bot_auth, origin))
     app.include_router(file_router(state, origin))
-    app.include_router(
-        management_router(state, management_auth, origin, extended=bool(control_token))
-    )
-    app.mount(
-        "/media",
-        StaticFiles(directory=Path(__file__).parent / "assets"),
-        name="media",
-    )
+    app.include_router(management_router(state, management_auth, origin))
     return app

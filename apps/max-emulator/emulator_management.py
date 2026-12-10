@@ -4,17 +4,14 @@ from collections.abc import Callable
 from typing import Annotated
 
 from emulator_fixtures import Characteristic, DownloadProfile
-from emulator_max_api import public_origin
 from emulator_models import (
     ChannelPermissions,
     DeliveryOptions,
     DeliveryRetention,
     EventBatch,
-    IncomingMessage,
     ObjectID,
     ShortID,
     StopUpload,
-    TestCallback,
     TestChannel,
     TestUser,
     UploadConfiguration,
@@ -23,27 +20,13 @@ from emulator_state import State, timestamp_ms, user
 from fastapi import APIRouter, Depends, Query, Request
 
 
-def management_router(
-    state: State, authorize: Callable, origin: str | None, *, extended: bool
-) -> APIRouter:
+def management_router(state: State, authorize: Callable, origin: str) -> APIRouter:
     router = APIRouter(prefix="/__test__", dependencies=[Depends(authorize)])
-
-    @router.post("/messages")
-    async def inject_message(body: IncomingMessage, request: Request):
-        seedling_url = f"{public_origin(request, origin)}/media/seedling.png"
-        async with state.changed:
-            return state.inject_message(body, seedling_url)
 
     @router.get("/outgoing")
     async def get_outgoing():
         async with state.changed:
             return {"messages": state.outgoing()}
-
-    if not extended:
-        return router
-
-    assert origin is not None
-    extended_origin: str = origin
 
     @router.get("/state")
     async def get_state():
@@ -98,11 +81,6 @@ def management_router(
             state.channel(chat_id)
             return {"messages": state.history(chat_id)[:count]}
 
-    @router.post("/callbacks", status_code=201)
-    async def inject_callback(body: TestCallback):
-        async with state.changed:
-            return state.inject_callback(body)
-
     @router.get("/callbacks/{callback_id}")
     async def callback_status(callback_id: ShortID):
         async with state.changed:
@@ -140,28 +118,26 @@ def management_router(
         ] = None,
     ):
         file = await state.fixtures.register(request, name, characteristic or [])
-        return file.describe(extended_origin)
+        return file.describe(origin)
 
     @router.get("/files")
     async def get_files():
         return {
-            "files": [
-                file.describe(extended_origin) for file in state.fixtures.files.values()
-            ]
+            "files": [file.describe(origin) for file in state.fixtures.files.values()]
         }
 
     @router.get("/files/{file_id}")
     async def get_file(file_id: ObjectID):
-        return state.fixtures.get(file_id).describe(extended_origin)
+        return state.fixtures.get(file_id).describe(origin)
 
     @router.put("/files/{file_id}/profile")
     async def configure_file(file_id: ObjectID, body: DownloadProfile):
-        return state.fixtures.configure(file_id, body).describe(extended_origin)
+        return state.fixtures.configure(file_id, body).describe(origin)
 
     @router.post("/events", status_code=201)
     async def add_events(body: EventBatch):
         async with state.changed:
-            return state.create_events(body, extended_origin)
+            return state.create_events(body, origin)
 
     @router.put("/events/retention")
     async def set_retention(body: DeliveryRetention):

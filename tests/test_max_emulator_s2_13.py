@@ -8,8 +8,9 @@ import pytest
 from emulator_fixtures import DownloadProfile
 from emulator_models import DeliveryOptions, DeliveryRetention, MaxError
 from emulator_state import State
+from emulator_support import BOT_TOKEN
 from fastapi import Request
-from max_emulator import LOCAL_TOKEN, create_app
+from max_emulator import create_app
 from maxapi.types import MessageCreated
 
 pytestmark = pytest.mark.anyio
@@ -26,7 +27,7 @@ def anyio_backend():
 async def emulator():
     management_token = secrets.token_urlsafe(24)
     app = create_app(
-        token=LOCAL_TOKEN,
+        token=BOT_TOKEN,
         management_token=management_token,
         public_origin=ORIGIN,
         witness_origin="http://witness",
@@ -56,13 +57,13 @@ async def poll(client, marker, **params):
     return await client.get(
         "/updates",
         params={"marker": marker, "timeout": 0, **params},
-        headers={"Authorization": LOCAL_TOKEN},
+        headers={"Authorization": BOT_TOKEN},
     )
 
 
 async def test_catalog_metadata_profiles_and_instance_isolation(emulator):
     client, controls = emulator
-    assert (await register(client, {"Authorization": LOCAL_TOKEN})).status_code == 401
+    assert (await register(client, {"Authorization": BOT_TOKEN})).status_code == 401
     response = await register(
         client, controls, name="../../image.jpg", mime="image/jpeg"
     )
@@ -120,7 +121,9 @@ async def test_catalog_metadata_profiles_and_instance_isolation(emulator):
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(
             app=create_app(
-                management_token=controls["X-Emulator-Token"], public_origin=ORIGIN
+                token=BOT_TOKEN,
+                management_token=controls["X-Emulator-Token"],
+                public_origin=ORIGIN,
             )
         ),
     ) as other:
@@ -246,7 +249,7 @@ async def test_parallel_batches_and_callback_filter(emulator):
     await client.post("/__test__/users", headers=controls, json={"user_id": 2001})
     sent = await client.post(
         "/messages?user_id=2001",
-        headers={"Authorization": LOCAL_TOKEN},
+        headers={"Authorization": BOT_TOKEN},
         json={
             "text": "Choose",
             "attachments": [
@@ -270,9 +273,9 @@ async def test_parallel_batches_and_callback_filter(emulator):
     await client.post("/__test__/users", headers=controls, json={"user_id": 2002})
     wrong_user = {**callback, "user_id": 2002}
     single = await client.post(
-        "/__test__/callbacks",
+        "/__test__/events",
         headers=controls,
-        json={key: value for key, value in wrong_user.items() if key != "type"},
+        json={"events": [wrong_user]},
     )
     rejected = await client.post(
         "/__test__/events",
@@ -347,7 +350,7 @@ async def test_delayed_delivery_wakes_poll_and_history_retention(emulator):
 
 async def test_clock_drives_retention_and_poll_cancellation():
     now = 100.0
-    state = State(extended=True, clock=lambda: now)
+    state = State(clock=lambda: now)
     async with state.changed:
         state.events.set_retention(DeliveryRetention(ttl_ms=1000))
         event = state.events.add({"update_type": "message_created"})
@@ -378,7 +381,7 @@ async def test_long_poll_excludes_deliveries_after_deadline_on_late_wakeup(
     already_published,
 ):
     now = 100.0
-    state = State(extended=True, clock=lambda: now)
+    state = State(clock=lambda: now)
     async with state.changed:
         early = state.events.add({"update_type": "message_created"})
         late = state.events.add({"update_type": "message_callback"})
@@ -406,7 +409,7 @@ async def test_long_poll_excludes_deliveries_after_deadline_on_late_wakeup(
 
 async def test_fixture_expiry_is_independent_of_bytes():
     now = 100.0
-    state = State(extended=True, clock=lambda: now)
+    state = State(clock=lambda: now)
 
     async def receive():
         return {"type": "http.request", "body": b"fixture", "more_body": False}

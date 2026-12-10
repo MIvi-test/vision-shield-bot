@@ -30,9 +30,7 @@ class Delivery:
 class EventLog:
     """The owner holds the state condition while accessing the journal."""
 
-    def __init__(
-        self, changed: asyncio.Condition, clock: Callable[[], float], *, extended: bool
-    ) -> None:
+    def __init__(self, changed: asyncio.Condition, clock: Callable[[], float]) -> None:
         self.changed = changed
         self.clock = clock
         self.events: dict[int, Event] = {}
@@ -41,7 +39,7 @@ class EventLog:
         self.marker = 0
         self.serial = 0
         self.active_polls = 0
-        self.retention = DeliveryRetention(count=512 if extended else 2048)
+        self.retention = DeliveryRetention()
 
     @property
     def floor(self) -> int:

@@ -16,7 +16,7 @@ MAX_BODY_BYTES = MAX_FILE_BYTES + 16 * 1024
 MAX_STORED_BYTES = 32 * 1024**2
 MAX_UPLOADS = 128
 MAX_ACTIVE_UPLOADS = 2
-# Legacy incoming photos use the small message sequence as photo_id.
+# Keep photo IDs distinct from the incoming fixture catalog.
 FIRST_UPLOAD_ID = 2**32
 IMAGE_MEDIA_TYPES = frozenset(
     {
@@ -200,8 +200,7 @@ async def read_image(request: Request) -> ImageFile:
         async with asyncio.timeout(10):
             form = await parser.parse()
             try:
-                # The SDK uses 'data'. Accept the standard single 'file' alias for test clients.
-                field = form.get("data") or form.get("file")
+                field = form.get("data")
                 if (
                     not parser.complete
                     or not isinstance(field, UploadFile)

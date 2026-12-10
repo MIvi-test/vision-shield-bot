@@ -12,7 +12,13 @@ from alembic.migration import MigrationContext
 from backend.database import Base, InboxEvent
 from backend.durable_polling import DurablePollingBot
 from backend.inbox import InboxStore, ReceivedMessage, normalize_message
-from max_emulator import LOCAL_TOKEN
+from emulator_support import (
+    BOT_HEADERS,
+    BOT_TOKEN,
+    MANAGEMENT_HEADERS,
+    add_user,
+    send_events,
+)
 from maxapi import Bot
 from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.exc import DataError
@@ -124,15 +130,18 @@ def test_crash_during_send_is_not_retried(db_engine):
 async def test_persistent_bot_recovers_pending_without_duplicate(
     db_engine, emulator_url
 ):
-    bot = Bot(token=LOCAL_TOKEN, auto_requests=False)
+    bot = Bot(token=BOT_TOKEN, auto_requests=False)
     bot.set_api_url(emulator_url)
     store = InboxStore(db_engine, "e2e", 1001)
     adapter = DurablePollingBot(bot, store)
     try:
         async with httpx.AsyncClient(
-            base_url=emulator_url, headers={"Authorization": LOCAL_TOKEN}
+            base_url=emulator_url, headers=BOT_HEADERS
         ) as client:
-            await client.post("/__test__/messages", json={"text": "/start"})
+            await add_user(client)
+            await send_events(
+                client, {"type": "message_created", "text": "/start", "user_id": 2001}
+            )
             batch = (await client.get("/updates?marker=0&timeout=0")).json()
             await asyncio.to_thread(store.marker)
             await asyncio.to_thread(
@@ -145,7 +154,9 @@ async def test_persistent_bot_recovers_pending_without_duplicate(
             adapter = DurablePollingBot(bot, InboxStore(db_engine, "e2e", 1001))
             assert await adapter.poll_once(timeout=0) == 1
             assert await adapter.poll_once(timeout=0) == 1
-            outgoing = (await client.get("/__test__/outgoing")).json()["messages"]
+            outgoing = (
+                await client.get("/__test__/outgoing", headers=MANAGEMENT_HEADERS)
+            ).json()["messages"]
             assert len(outgoing) == 1
             assert outgoing[0]["body"]["text"].startswith("Привет!")
     finally:
@@ -154,7 +165,7 @@ async def test_persistent_bot_recovers_pending_without_duplicate(
 
 @pytest.mark.anyio
 async def test_send_failure_marks_unknown(db_engine, monkeypatch):
-    bot = Bot(token=LOCAL_TOKEN, auto_requests=False)
+    bot = Bot(token=BOT_TOKEN, auto_requests=False)
     store = InboxStore(db_engine, "unknown", 1001)
     store.marker()
     store.save_batch(0, 1, [message()])

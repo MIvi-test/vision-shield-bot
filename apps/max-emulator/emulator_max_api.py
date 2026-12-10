@@ -2,18 +2,16 @@
 
 import asyncio
 from collections.abc import Callable
+from pathlib import Path
 from typing import Annotated, Literal
 
 from emulator_models import BOT_ID, CallbackAnswer, MaxError, OutgoingMessage, ShortID
 from emulator_state import State, timestamp_ms, user
 from emulator_uploads import read_image
 from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi.responses import FileResponse
 
 ChatQuery = Annotated[int | None, Query(ge=-(2**63), le=2**63 - 1)]
-
-
-def public_origin(request: Request, configured_origin: str | None) -> str:
-    return configured_origin or str(request.base_url).rstrip("/")
 
 
 async def wait_for_disconnect(request: Request) -> None:
@@ -21,12 +19,12 @@ async def wait_for_disconnect(request: Request) -> None:
         continue
 
 
-def bot_router(state: State, authorize: Callable, origin: str | None) -> APIRouter:
+def bot_router(state: State, authorize: Callable, origin: str) -> APIRouter:
     router = APIRouter(dependencies=[Depends(authorize)])
 
     @router.get("/me")
-    async def get_me(request: Request):
-        return user(BOT_ID, timestamp_ms(), origin=public_origin(request, origin))
+    async def get_me():
+        return user(BOT_ID, timestamp_ms(), origin=origin)
 
     @router.get("/subscriptions")
     async def get_subscriptions():
@@ -62,7 +60,6 @@ def bot_router(state: State, authorize: Callable, origin: str | None) -> APIRout
 
     @router.post("/messages")
     async def send_message(
-        request: Request,
         body: OutgoingMessage,
         chat_id: ChatQuery = None,
         user_id: Annotated[int | None, Query(gt=BOT_ID, le=2**63 - 1)] = None,
@@ -74,7 +71,7 @@ def bot_router(state: State, authorize: Callable, origin: str | None) -> APIRout
         recipient = chat_id if chat_id is not None else user_id
         assert recipient is not None
         async with state.changed:
-            return state.send_message(recipient, body, public_origin(request, origin))
+            return state.send_message(recipient, body, origin)
 
     @router.get("/messages")
     async def get_messages(
@@ -120,13 +117,13 @@ def bot_router(state: State, authorize: Callable, origin: str | None) -> APIRout
             return state.delete_message(message_id)
 
     @router.post("/uploads")
-    async def create_upload(request: Request, type: Literal["image"]):
+    async def create_upload(type: Literal["image"]):
         async with state.changed:
             key = state.uploads.create()
-        return {"url": f"{public_origin(request, origin)}/uploadImage?r={key}"}
+        return {"url": f"{origin}/uploadImage?r={key}"}
 
     @router.get("/chats/{chat_id}")
-    async def get_chat(chat_id: int, request: Request):
+    async def get_chat(chat_id: int):
         async with state.changed:
             channel = state.channel(chat_id)
             messages = state.history(chat_id)
@@ -142,16 +139,16 @@ def bot_router(state: State, authorize: Callable, origin: str | None) -> APIRout
                 "title": channel.title,
                 "owner_id": channel.owner_id,
                 "participants": {str(BOT_ID): 0},
-                "link": f"{public_origin(request, origin)}/chats/{chat_id}",
+                "link": f"{origin}/chats/{chat_id}",
                 "messages_count": len(messages),
             }
 
     @router.get("/chats/{chat_id}/members/me")
-    async def get_membership(chat_id: int, request: Request):
+    async def get_membership(chat_id: int):
         async with state.changed:
             channel = state.channel(chat_id)
             return {
-                **user(BOT_ID, timestamp_ms(), origin=public_origin(request, origin)),
+                **user(BOT_ID, timestamp_ms(), origin=origin),
                 "last_access_time": timestamp_ms(),
                 "join_time": channel.created_at,
                 "is_owner": False,
@@ -172,7 +169,7 @@ def bot_router(state: State, authorize: Callable, origin: str | None) -> APIRout
     return router
 
 
-def file_router(state: State, origin: str | None) -> APIRouter:
+def file_router(state: State, origin: str) -> APIRouter:
     # Capability URLs carry their own credentials. The Bot API key is not needed.
     router = APIRouter(include_in_schema=False)
 
@@ -203,11 +200,14 @@ def file_router(state: State, origin: str | None) -> APIRouter:
             headers={"X-Content-Type-Options": "nosniff"},
         )
 
-    if state.extended:
-        assert origin is not None
+    @router.get("/fixture-media/{file_key}")
+    async def download_fixture(file_key: ShortID):
+        return state.fixtures.download(file_key, origin)
 
-        @router.get("/fixture-media/{file_key}")
-        async def download_fixture(file_key: ShortID):
-            return state.fixtures.download(file_key, origin)
+    @router.get("/avatar.png")
+    async def bot_avatar():
+        return FileResponse(
+            Path(__file__).parent / "assets" / "seedling.png", media_type="image/png"
+        )
 
     return router

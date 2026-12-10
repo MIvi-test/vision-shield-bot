@@ -33,18 +33,6 @@ class InputModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class IncomingMessage(InputModel):
-    user_id: UserID = 2001
-    text: str = Field(default="", max_length=4000)
-    photo: bool = False
-
-    @model_validator(mode="after")
-    def require_content(self):
-        if not self.text and not self.photo:
-            raise ValueError("Provide text or photo=true")
-        return self
-
-
 class ImageToken(InputModel):
     token: ShortID
 
@@ -116,12 +104,6 @@ class TestChannel(ChannelPermissions):
     owner_id: UserID = 2001
 
 
-class TestCallback(InputModel):
-    message_id: ShortID
-    user_id: UserID
-    payload: str = Field(min_length=1, max_length=1024)
-
-
 class DeliveryOptions(InputModel):
     delay_ms: int = Field(default=0, ge=0, le=90_000)
     drop: bool = False
@@ -150,8 +132,11 @@ class MessageEvent(InputModel):
         return self
 
 
-class CallbackEvent(TestCallback):
+class CallbackEvent(InputModel):
     type: Literal["message_callback"]
+    message_id: ShortID
+    user_id: UserID
+    payload: str = Field(min_length=1, max_length=1024)
     delivery: DeliveryOptions = Field(default_factory=DeliveryOptions)
 
 
@@ -194,6 +179,11 @@ class UploadConfiguration(InputModel):
 
 class StopUpload(InputModel):
     status: Literal["expired", "failed"]
+
+
+class ErrorResponse(BaseModel):
+    code: str
+    message: str
 
 
 class MaxError(Exception):

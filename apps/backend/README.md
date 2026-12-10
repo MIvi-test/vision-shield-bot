@@ -34,13 +34,11 @@ uv run uvicorn backend:create_app --factory --app-dir apps/backend --host 127.0.
 
 ## Локальный бот без БД
 
-Сначала запустите эмулятор в первом терминале:
+Сначала экспортируйте настройки и запустите эмулятор в первом терминале.
+[Команды запуска](../max-emulator/README.md#запуск).
 
-```bash
-.venv/bin/uvicorn max_emulator:create_app --factory --app-dir apps/max-emulator --host 127.0.0.1 --port 8081
-```
-
-Во втором терминале запустите Backend-процесс бота из корня репозитория:
+Во втором терминале экспортируйте тот же `MAX_EMULATOR_TOKEN` и запустите
+Backend-процесс бота из корня репозитория.
 
 ```bash
 .venv/bin/python apps/backend/run_bot.py
@@ -49,35 +47,34 @@ uv run uvicorn backend:create_app --factory --app-dir apps/backend --host 127.0.
 HTTP-сервер Backend на 8000 для этого не нужен. Это два независимых процесса
 одного приложения: HTTP API и получение событий MAX. Остановка бота — Ctrl+C.
 
-По умолчанию: `MAX_MODE=mock`, `MAX_API_BASE_URL=http://127.0.0.1:8081`,
-`MAX_EMULATOR_TOKEN=local-emulator-token`. `.env` автоматически не читается;
-учитываются экспортированные переменные окружения. Если они уже заданы,
-для fish можно запустить с явными значениями:
-
-```fish
-env MAX_MODE=mock MAX_API_BASE_URL=http://127.0.0.1:8081 MAX_EMULATOR_TOKEN=local-emulator-token .venv/bin/python apps/backend/run_bot.py
-```
+По умолчанию используются `MAX_MODE=mock` и
+`MAX_API_BASE_URL=http://127.0.0.1:8081`. При прямом запуске процесс читает
+экспортированные переменные окружения.
 
 Настоящий `MAX_BOT_TOKEN` не используется. Допустимы только HTTP-адреса
 localhost, 127.0.0.1, ::1 и max-emulator (для будущего Compose), без пути.
 Режимы реального polling/webhook пока отклоняются.
 
-В третьем терминале добавьте тестовое сообщение:
+В третьем терминале экспортируйте `MAX_EMULATOR_MANAGEMENT_TOKEN` и подайте
+сообщение через Management API.
 
 ```bash
-export MAX_EMULATOR_TOKEN=local-emulator-token
-curl -sS http://127.0.0.1:8081/__test__/messages \
-  -H "Authorization: $MAX_EMULATOR_TOKEN" \
+curl -fsS http://127.0.0.1:8081/__test__/users \
+  -H "X-Emulator-Token: $MAX_EMULATOR_MANAGEMENT_TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"user_id":2001,"text":"/start"}'
+  -d '{"user_id":2001}'
+curl -fsS http://127.0.0.1:8081/__test__/events \
+  -H "X-Emulator-Token: $MAX_EMULATOR_MANAGEMENT_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"events":[{"type":"message_created","user_id":2001,"text":"/start"}]}'
 ```
 
-Для помощи замените текст на `/help`; для фото используйте
-`{"user_id":2001,"photo":true}`. Посмотреть ответы:
+Для помощи замените текст на `/help`. Фото сначала регистрируется в каталоге
+эмулятора. [Пример фото-события](../max-emulator/README.md#входящие-файлы-и-доставка-событий-в-s2-13).
 
 ```bash
 curl -sS http://127.0.0.1:8081/__test__/outgoing \
-  -H "Authorization: $MAX_EMULATOR_TOKEN"
+  -H "X-Emulator-Token: $MAX_EMULATOR_MANAGEMENT_TOKEN"
 ```
 
 Бот отвечает только в личных диалогах, пропускает сообщения ботов.
@@ -220,21 +217,16 @@ consent_prompts, consents, submissions и audit_events. Примените `upgr
 Файл demo-rules.txt — только синтетические демонстрационные условия,
 не утверждённые правила реального сервиса.
 
-Проверка через служебный API эмулятора (токен в MAX_EMULATOR_TOKEN):
-
-```bash
-curl -sS http://127.0.0.1:8081/__test__/messages \
-  -H "Authorization: $MAX_EMULATOR_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"user_id":2001,"photo":true}'
-```
+Зарегистрируйте пользователя и фото, затем подайте событие через Management API.
+[Команды подачи файла](../max-emulator/README.md#входящие-файлы-и-доставка-событий-в-s2-13).
 
 Дождитесь ответа в `/__test__/outgoing`: он содержит UUID заявки,
 `awaiting_consent`, текст правил и команду согласия. Затем:
 
 ```bash
-curl -sS http://127.0.0.1:8081/__test__/messages \
-  -H "Authorization: $MAX_EMULATOR_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"user_id":2001,"text":"/agree demo-v1"}'
+curl -fsS http://127.0.0.1:8081/__test__/events \
+  -H "X-Emulator-Token: $MAX_EMULATOR_MANAGEMENT_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"events":[{"type":"message_created","user_id":2001,"text":"/agree demo-v1"}]}'
 ```
 
 Ожидающая заявка становится `validating`, версия увеличивается с 1 до 2,
@@ -282,7 +274,7 @@ docker exec vision-shield-local-pg psql -U postgres -d vision_shield -c 'SELECT 
 без создания заявки и без обработки команды из подписи. Это правило одного
 события, не объединение нескольких отдельных сообщений в альбом.
 Поле `has_photo` пока обозначает кандидата, а не проверенный тип файла.
-Эмулятор v0 предоставляет фото; документы/группы проверяются на fixtures MAX.
+Эмулятор подаёт зарегистрированную фикстуру как `image` или `file`.
 Slug кампании: строчные латинские буквы, цифры и дефис, первый символ — буква
 или цифра, длина 1–64. Проверка выполняется в `register_campaign()`.
 

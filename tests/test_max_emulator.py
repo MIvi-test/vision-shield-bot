@@ -2,14 +2,24 @@ import asyncio
 import hashlib
 import json
 import secrets
-import socket
-from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
 import pytest
-import uvicorn
-from max_emulator import LOCAL_TOKEN, create_app
+from emulator_support import (
+    BOT_HEADERS as HEADERS,
+)
+from emulator_support import (
+    BOT_TOKEN,
+    MANAGEMENT_HEADERS,
+    MANAGEMENT_TOKEN,
+    PHOTO_PATH,
+    add_user,
+    live_emulator,
+    send_events,
+    upload_fixture,
+)
+from max_emulator import create_app
 from maxapi import Bot, Dispatcher
 from maxapi.enums.update import UpdateType
 from maxapi.methods.types.getted_updates import process_update_request
@@ -17,9 +27,8 @@ from maxapi.types import MessageCreated
 from maxapi.types.attachments.attachment import PhotoAttachmentPayload
 from maxapi.types.input_media import InputMediaBuffer
 
-HEADERS = {"Authorization": LOCAL_TOKEN}
 FIXTURES = Path(__file__).parents[1] / "packages/contracts/max/fixtures"
-PHOTO = Path(__file__).parents[1] / "apps/max-emulator/assets/seedling.png"
+PHOTO = PHOTO_PATH
 CHANNEL_ID = -5001
 pytestmark = pytest.mark.anyio
 
@@ -32,7 +41,13 @@ def anyio_backend():
 @pytest.fixture
 async def client():
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=create_app(token=LOCAL_TOKEN)),
+        transport=httpx.ASGITransport(
+            app=create_app(
+                token=BOT_TOKEN,
+                management_token=MANAGEMENT_TOKEN,
+                public_origin="http://emulator",
+            )
+        ),
         base_url="http://emulator",
         headers=HEADERS,
     ) as client:
@@ -43,13 +58,25 @@ async def test_openapi_declares_swagger_authorization(client):
     response = await client.get("/openapi.json")
     assert response.status_code == 200
     schema = response.json()
-    security = schema["components"]["securitySchemes"]["EmulatorToken"]
-    assert security["type"] == "apiKey"
-    assert security["in"] == "header"
-    assert security["name"] == "Authorization"
-    for path in schema["paths"].values():
-        for operation in path.values():
-            assert operation["security"] == [{"EmulatorToken": []}]
+    schemes = schema["components"]["securitySchemes"]
+    assert schemes["EmulatorToken"] == {
+        "type": "apiKey",
+        "in": "header",
+        "name": "Authorization",
+    }
+    assert schemes["EmulatorManagementToken"] == {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Emulator-Token",
+    }
+    for path, methods in schema["paths"].items():
+        scheme = (
+            "EmulatorManagementToken"
+            if path.startswith("/__test__/")
+            else "EmulatorToken"
+        )
+        for operation in methods.values():
+            assert operation["security"] == [{scheme: []}]
             assert not any(
                 parameter["name"].lower() == "authorization"
                 for parameter in operation.get("parameters", [])
@@ -69,9 +96,14 @@ async def test_marker_replay_latest_limit_and_filter(client):
         "updates": [],
         "marker": 0,
     }
-    first = (await client.post("/__test__/messages", json={"text": "/start"})).json()
-    second = (await client.post("/__test__/messages", json={"photo": True})).json()
-    assert (await client.get("/__test__/outgoing")).json() == {"messages": []}
+    await add_user(client)
+    first, second = await send_events(
+        client,
+        {"type": "message_created", "user_id": 2001, "text": "/start"},
+        {"type": "message_created", "user_id": 2001, "text": "next"},
+    )
+    outgoing = await client.get("/__test__/outgoing", headers=MANAGEMENT_HEADERS)
+    assert outgoing.json() == {"messages": []}
     assert (await client.get("/updates?timeout=0")).json()["updates"] == [
         second["update"]
     ]
@@ -107,17 +139,17 @@ async def test_marker_replay_latest_limit_and_filter(client):
         "/subscriptions",
         "/updates?timeout=0",
         "/__test__/outgoing",
-        "/__test__/messages",
+        "/__test__/events",
         "/messages?chat_id=2001",
     ],
 )
 async def test_auth_required(client, path):
-    method = "POST" if "messages" in path else "GET"
+    method = "POST" if path == "/__test__/events" else "GET"
     response = await client.request(
         method,
         path,
         headers={"Authorization": "wrong"},
-        **({"json": {"text": "test"}} if method == "POST" else {}),
+        **({"json": {"events": []}} if method == "POST" else {}),
     )
     assert response.status_code == 401
 
@@ -131,9 +163,22 @@ async def test_invalid_poll_parameters(client, query):
 
 
 async def test_invalid_message_requests(client):
-    assert (await client.post("/__test__/messages", json={})).status_code == 422
-    (await client.post("/__test__/messages", json={"text": "test"}))
-    assert (await client.get("/updates?marker=2&timeout=0")).status_code == 400
+    invalid = await client.post("/__test__/events", headers=MANAGEMENT_HEADERS, json={})
+    assert invalid.status_code == 422
+    assert invalid.json()["code"] == "request.invalid"
+    await add_user(client)
+    invalid_photo = await client.post(
+        "/__test__/events",
+        headers=MANAGEMENT_HEADERS,
+        json={"events": [{"type": "message_created", "user_id": 2001, "photo": True}]},
+    )
+    assert invalid_photo.status_code == 422
+    await send_events(
+        client, {"type": "message_created", "user_id": 2001, "text": "test"}
+    )
+    marker = await client.get("/updates?marker=2&timeout=0")
+    assert marker.status_code == 400
+    assert marker.json() == {"code": "marker.invalid", "message": "Unknown marker"}
     assert (await client.post("/messages", json={"text": "reply"})).status_code == 400
     assert (
         await client.post("/messages?chat_id=2001&user_id=2001", json={"text": "reply"})
@@ -152,25 +197,20 @@ async def test_invalid_message_requests(client):
     ).status_code == 422
 
 
-def test_long_poll_wakes_on_message_and_times_out():
-    async def scenario():
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=create_app(token=LOCAL_TOKEN)),
-            base_url="http://emulator",
-            headers=HEADERS,
-        ) as client:
-            waiting = asyncio.create_task(client.get("/updates?marker=0&timeout=2"))
-            await asyncio.sleep(0.05)
-            assert not waiting.done()
-            await client.post("/__test__/messages", json={"text": "wake up"})
-            response = await asyncio.wait_for(waiting, 1)
-            assert response.json()["updates"][0]["message"]["body"]["text"] == "wake up"
-            started = asyncio.get_running_loop().time()
-            empty = await client.get("/updates?marker=1&timeout=1")
-            assert asyncio.get_running_loop().time() - started >= 0.9
-            assert empty.json() == {"updates": [], "marker": 1}
-
-    asyncio.run(scenario())
+async def test_long_poll_wakes_on_message_and_times_out(client):
+    await add_user(client)
+    waiting = asyncio.create_task(client.get("/updates?marker=0&timeout=2"))
+    await asyncio.sleep(0.05)
+    assert not waiting.done()
+    await send_events(
+        client, {"type": "message_created", "user_id": 2001, "text": "wake up"}
+    )
+    response = await asyncio.wait_for(waiting, 1)
+    assert response.json()["updates"][0]["message"]["body"]["text"] == "wake up"
+    started = asyncio.get_running_loop().time()
+    empty = await client.get("/updates?marker=1&timeout=1")
+    assert asyncio.get_running_loop().time() - started >= 0.9
+    assert empty.json() == {"updates": [], "marker": 1}
 
 
 def assert_shape(actual, recorded):
@@ -186,47 +226,17 @@ def assert_shape(actual, recorded):
             assert_shape(value, reference)
 
 
-@pytest.mark.parametrize(
-    "fixture,content",
-    [
-        ("updates-text.json", {"text": "/start"}),
-        ("updates-image.json", {"photo": True}),
-    ],
-)
-async def test_incoming_matches_recorded_core_shape(client, fixture, content):
-    (await client.post("/__test__/messages", json=content))
+@pytest.mark.parametrize("fixture", ["updates-text.json", "updates-image.json"])
+async def test_incoming_matches_recorded_core_shape(client, fixture):
+    await add_user(client)
+    content = (
+        {"text": "/start"}
+        if fixture == "updates-text.json"
+        else {"file_id": await upload_fixture(client)}
+    )
+    await send_events(client, {"type": "message_created", "user_id": 2001, **content})
     recorded = json.loads((FIXTURES / fixture).read_text())["body"]
     assert_shape((await client.get("/updates?marker=0&timeout=0")).json(), recorded)
-
-
-@asynccontextmanager
-async def live_emulator(management_token=None, witness_origin=None):
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
-        server = uvicorn.Server(
-            uvicorn.Config(
-                create_app(
-                    token=LOCAL_TOKEN,
-                    management_token=management_token,
-                    public_origin=origin if management_token else None,
-                    witness_origin=witness_origin,
-                ),
-                log_level="error",
-                lifespan="off",
-            )
-        )
-        task = asyncio.create_task(server.serve(sockets=[sock]))
-        try:
-            async with asyncio.timeout(5):
-                while not server.started:
-                    if task.done():
-                        await task
-                    await asyncio.sleep(0.01)
-            yield origin
-        finally:
-            server.should_exit = True
-            await asyncio.wait_for(task, 5)
 
 
 async def test_maxapi_history_time_range_over_http(monkeypatch):
@@ -252,7 +262,7 @@ async def test_maxapi_history_time_range_over_http(monkeypatch):
                 "/messages", params={"chat_id": CHANNEL_ID}, json={"text": label}
             )
             assert sent.status_code == 200
-        bot = Bot(token=LOCAL_TOKEN, auto_requests=False)
+        bot = Bot(token=BOT_TOKEN, auto_requests=False)
         bot.set_api_url(origin)
         try:
             window = await bot.get_messages(
@@ -320,7 +330,7 @@ async def test_fixture_abort_and_poll_disconnect_over_http():
         )
         assert response.status_code == 201
         event = response.json()["events"][0]
-        bot = Bot(token=LOCAL_TOKEN, auto_requests=False)
+        bot = Bot(token=BOT_TOKEN, auto_requests=False)
         bot.set_api_url(url)
         try:
             updates = await bot.get_updates(
@@ -433,7 +443,7 @@ async def test_fixture_redirect_only_points_to_isolated_witness():
 def test_maxapi_over_http_receives_text_photo_and_stores_reply():
     async def scenario():
         async with live_emulator() as url:
-            bot = Bot(token=LOCAL_TOKEN, auto_requests=False)
+            bot = Bot(token=BOT_TOKEN, auto_requests=False)
             bot.set_api_url(url)
             dp = Dispatcher()
             received = []
@@ -450,8 +460,17 @@ def test_maxapi_over_http_receives_text_photo_and_stores_reply():
                 assert bot.me is not None
                 assert bot.me.user_id == 1001
                 async with httpx.AsyncClient(base_url=url, headers=HEADERS) as client:
-                    for content in ({"text": "/start"}, {"photo": True}):
-                        await client.post("/__test__/messages", json=content)
+                    await add_user(client)
+                    file_id = await upload_fixture(client)
+                    await send_events(
+                        client,
+                        {"type": "message_created", "user_id": 2001, "text": "/start"},
+                        {
+                            "type": "message_created",
+                            "user_id": 2001,
+                            "file_id": file_id,
+                        },
+                    )
                     updates = await bot.get_updates(
                         marker=0, timeout=0, types=[UpdateType.MESSAGE_CREATED]
                     )
@@ -466,19 +485,18 @@ def test_maxapi_over_http_receives_text_photo_and_stores_reply():
                         downloaded = await downloader.get(photo["payload"]["url"])
                     assert downloaded.status_code == 200
                     assert downloaded.headers["content-type"] == "image/png"
-                    fixture = (
-                        Path(__file__).parents[1]
-                        / "apps/max-emulator/assets/seedling.png"
-                    )
                     assert (
                         hashlib.sha256(downloaded.content).digest()
-                        == hashlib.sha256(fixture.read_bytes()).digest()
+                        == hashlib.sha256(PHOTO.read_bytes()).digest()
                     )
                     assert downloaded.content.startswith(b"\x89PNG\r\n\x1a\n")
                     sent = await bot.send_message(user_id=2001, text="Direct SDK reply")
                     assert sent is not None
                     assert sent.message.body is not None
-                    stored = (await client.get("/__test__/outgoing")).json()["messages"]
+                    outgoing = await client.get(
+                        "/__test__/outgoing", headers=MANAGEMENT_HEADERS
+                    )
+                    stored = outgoing.json()["messages"]
                     assert [m["body"]["text"] for m in stored] == [
                         "SDK test reply",
                         "SDK test reply",
@@ -507,7 +525,7 @@ async def managed_client():
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(
             app=create_app(
-                token=LOCAL_TOKEN,
+                token=BOT_TOKEN,
                 management_token=key,
                 public_origin="http://emulator",
             )
@@ -556,13 +574,13 @@ def photo_payload(token):
     return {"attachments": [{"type": "image", "payload": {"token": token}}]}
 
 
-async def test_management_credentials_do_not_cross_planes(client, managed_client):
-    legacy = client
-    assert (await legacy.get("/__test__/state")).status_code == 404
+async def test_management_credentials_do_not_cross_planes(managed_client):
     client, controls = managed_client
-    assert (await client.get("/__test__/outgoing")).status_code == 401
+    outgoing = await client.get("/__test__/outgoing")
+    assert outgoing.status_code == 401
+    assert outgoing.json()["code"] == "auth.invalid"
     assert (
-        await client.post("/__test__/messages", json={"text": "test"})
+        await client.post("/__test__/events", json={"events": []})
     ).status_code == 401
     request = client.build_request("GET", "/me", headers=controls)
     del request.headers["Authorization"]
@@ -573,13 +591,32 @@ async def test_management_credentials_do_not_cross_planes(client, managed_client
     assert schema["paths"]["/__test__/channels"]["post"]["security"] == [
         {"EmulatorManagementToken": []}
     ]
+    assert "/__test__/messages" not in schema["paths"]
+    assert "/__test__/callbacks" not in schema["paths"]
 
 
-def test_empty_compose_options_keep_legacy_profile(monkeypatch):
-    monkeypatch.setenv("MAX_EMULATOR_MANAGEMENT_TOKEN", "")
-    monkeypatch.setenv("MAX_EMULATOR_PUBLIC_ORIGIN", "")
-    app = create_app(token=LOCAL_TOKEN)
-    assert "/__test__/state" not in app.openapi()["paths"]
+@pytest.mark.parametrize(
+    "setting",
+    [
+        "MAX_EMULATOR_TOKEN",
+        "MAX_EMULATOR_MANAGEMENT_TOKEN",
+        "MAX_EMULATOR_PUBLIC_ORIGIN",
+    ],
+)
+def test_missing_emulator_setting_fails_startup(monkeypatch, setting):
+    monkeypatch.setenv("MAX_EMULATOR_TOKEN", BOT_TOKEN)
+    monkeypatch.setenv("MAX_EMULATOR_MANAGEMENT_TOKEN", MANAGEMENT_TOKEN)
+    monkeypatch.setenv("MAX_EMULATOR_PUBLIC_ORIGIN", "http://emulator")
+    monkeypatch.delenv(setting)
+    with pytest.raises(ValueError, match=setting):
+        create_app()
+
+
+def test_emulator_rejects_shared_token():
+    with pytest.raises(ValueError, match="credentials must differ"):
+        create_app(
+            token=BOT_TOKEN, management_token=BOT_TOKEN, public_origin="http://emulator"
+        )
 
 
 async def test_channel_permissions_and_management_history(managed_client):
@@ -761,7 +798,13 @@ async def test_upload_time_readiness_and_parallel_same_url(managed_client, monke
     assert all(result.json() == {"success": True} for result in parallel)
     assert (await client.get("/messages", params=selector)).json() == {"messages": []}
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=create_app(token=LOCAL_TOKEN)),
+        transport=httpx.ASGITransport(
+            app=create_app(
+                token=BOT_TOKEN,
+                management_token=MANAGEMENT_TOKEN,
+                public_origin="http://emulator",
+            )
+        ),
         base_url="http://emulator",
         headers=HEADERS,
     ) as independent_client:
@@ -814,7 +857,7 @@ async def test_maxapi_upload_publish_read_callback_and_delete_over_http():
     controls = {"X-Emulator-Token": control_key}
     async with live_emulator(control_key) as origin:
         bot = Bot(
-            token=LOCAL_TOKEN,
+            token=BOT_TOKEN,
             auto_requests=False,
             after_upload_attempts=3,
             after_upload_retry_delay=0,
@@ -868,16 +911,16 @@ async def test_maxapi_upload_publish_read_callback_and_delete_over_http():
                 )
                 assert_shape(next_post.json(), recorded("post-channel-image-keyboard"))
                 callback_post = next_post.json()["message"]["body"]["mid"]
-                triggered = await client.post(
-                    "/__test__/callbacks",
-                    headers=controls,
-                    json={
+                await send_events(
+                    client,
+                    {
+                        "type": "message_callback",
                         "message_id": callback_post,
                         "user_id": 2001,
                         "payload": "like",
                     },
+                    headers=controls,
                 )
-                assert triggered.status_code == 201
                 events = await bot.get_updates(
                     marker=0, timeout=0, types=[UpdateType.MESSAGE_CALLBACK]
                 )

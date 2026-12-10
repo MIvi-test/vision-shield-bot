@@ -171,8 +171,8 @@ services:
       - no-new-privileges:true
     environment:
       MAX_EMULATOR_TOKEN: ${MAX_EMULATOR_TOKEN:?Set MAX_EMULATOR_TOKEN in .env}
-      MAX_EMULATOR_MANAGEMENT_TOKEN: ${MAX_EMULATOR_MANAGEMENT_TOKEN:-}
-      MAX_EMULATOR_PUBLIC_ORIGIN: ${MAX_EMULATOR_PUBLIC_ORIGIN:-}
+      MAX_EMULATOR_MANAGEMENT_TOKEN: ${MAX_EMULATOR_MANAGEMENT_TOKEN:?Set MAX_EMULATOR_MANAGEMENT_TOKEN in .env}
+      MAX_EMULATOR_PUBLIC_ORIGIN: ${MAX_EMULATOR_PUBLIC_ORIGIN:-http://max-emulator:8080}
       MAX_EMULATOR_WITNESS_ORIGIN: ${MAX_EMULATOR_WITNESS_ORIGIN:-}
     ports:
       - "127.0.0.1:${MAX_EMULATOR_PORT:-8081}:8080"
@@ -252,7 +252,7 @@ services:
     memswap_limit: 96m
     command: [python, apps/backend/run_delivery.py, dispatcher]
     restart: on-failure
-    environment: &legacy-delivery-environment
+    environment: &delivery-environment
       <<: *bot-environment
       BACKEND_AMQP_URL: amqp://${RABBITMQ_USER:-vision_shield}:${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}@rabbitmq:5672/%2F
     depends_on:
@@ -273,7 +273,7 @@ services:
     restart: on-failure
     stop_signal: SIGINT
     stop_grace_period: 40s
-    environment: *legacy-delivery-environment
+    environment: *delivery-environment
     depends_on:
       migrate:
         condition: service_completed_successfully

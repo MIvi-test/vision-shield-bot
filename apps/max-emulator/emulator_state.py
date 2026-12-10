@@ -15,12 +15,10 @@ from emulator_models import (
     DeliveryOptions,
     EventBatch,
     ImageAttachment,
-    IncomingMessage,
     MaxError,
     MessageEvent,
     OutgoingMessage,
     Permission,
-    TestCallback,
     TestChannel,
 )
 from emulator_uploads import UploadStore
@@ -50,8 +48,8 @@ def user(user_id: int, timestamp: int, *, origin: str | None = None) -> dict:
         if origin is not None:
             result.update(
                 description="Local MAX emulator",
-                avatar_url=f"{origin}/media/seedling.png",
-                full_avatar_url=f"{origin}/media/seedling.png",
+                avatar_url=f"{origin}/avatar.png",
+                full_avatar_url=f"{origin}/avatar.png",
             )
     else:
         result["last_name"] = ""
@@ -97,12 +95,10 @@ class State:
     def __init__(
         self,
         *,
-        extended: bool = False,
         clock: Callable[[], float] = time.monotonic,
         witness_origin: str | None = None,
     ) -> None:
         self.changed = asyncio.Condition()
-        self.extended = extended
         self.clock = clock
         self.witness_origin = witness_origin
         self._clear()
@@ -111,7 +107,7 @@ class State:
         self.users: dict[int, int] = {}
         self.channels: dict[int, Channel] = {}
         self.messages: dict[str, Message] = {}
-        self.events = EventLog(self.changed, self.clock, extended=self.extended)
+        self.events = EventLog(self.changed, self.clock)
         self.fixtures = FixtureCatalog(self.clock, self.witness_origin)
         self.callbacks: dict[str, dict] = {}
         self.answers: dict[str, str | None] = {}
@@ -214,40 +210,6 @@ class State:
             data["stat"] = {"views": 0}
         self.messages[data["body"]["mid"]] = Message(chat_id, data, incoming)
         return data
-
-    def _append_update(self, update: dict) -> dict:
-        event = self.events.add(update)
-        delivery = self.events.schedule([(event, DeliveryOptions())])[0]
-        return {"update": update, "marker": delivery.marker}
-
-    def inject_message(self, body: IncomingMessage, seedling_url: str) -> dict:
-        self._check_message_capacity()
-        self.events.check_capacity(1, [])
-        now = timestamp_ms()
-        self.ensure_user(body.user_id, now)
-        message = self._make_message(
-            body.user_id, body.text, now, incoming=True, sender_id=body.user_id
-        )
-        if body.photo:
-            seq = message["body"]["seq"]
-            message["body"]["attachments"] = [
-                {
-                    "type": "image",
-                    "payload": {
-                        "photo_id": seq,
-                        "token": f"mock-photo-{seq}",
-                        "url": seedling_url,
-                    },
-                }
-            ]
-        return self._append_update(
-            {
-                "update_type": "message_created",
-                "timestamp": now,
-                "user_locale": "ru",
-                "message": message,
-            }
-        )
 
     def create_events(self, batch: EventBatch, origin: str) -> dict:
         messages = sum(isinstance(item, MessageEvent) for item in batch.events)
@@ -401,7 +363,7 @@ class State:
             raise MaxError(404, "message.not.found", "Unknown test message")
         return message
 
-    def _callback_message(self, body: TestCallback) -> Message:
+    def _callback_message(self, body: CallbackEvent) -> Message:
         message = self._live_message(body.message_id)
         if message.chat_id > 0 and body.user_id != message.chat_id:
             raise MaxError(
@@ -420,14 +382,7 @@ class State:
             )
         return message
 
-    def inject_callback(self, body: TestCallback) -> dict:
-        message = self._callback_message(body)
-        if len(self.callbacks) >= MAX_CALLBACKS:
-            raise MaxError(429, "emulator.capacity", "Callback capacity exhausted")
-        self.events.check_capacity(1, [])
-        return self._append_update(self._make_callback(body, message))
-
-    def _make_callback(self, body: TestCallback, message: Message) -> dict:
+    def _make_callback(self, body: CallbackEvent, message: Message) -> dict:
         now = timestamp_ms()
         sender = self.ensure_user(body.user_id, now)
         callback_id = f"mock-callback-{len(self.callbacks) + 1}"

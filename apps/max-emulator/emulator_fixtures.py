@@ -22,8 +22,6 @@ MAX_FILE_BYTES = 16 * 1024 * 1024
 MAX_TOTAL_BYTES = 40 * 1024 * 1024
 MAX_FILES = 128
 MAX_TRANSFERS = 8
-# Separate the photo IDs from the v0 message sequence and the SDK upload IDs.
-FIRST_FIXTURE_ID = 2**31
 MIME_PATTERN = r"^[A-Za-z0-9!#$&^_.+-]{1,63}/[A-Za-z0-9!#$&^_.+-]{1,63}$"
 MimeType = Annotated[str, Field(pattern=MIME_PATTERN)]
 Characteristic = Annotated[str, Field(min_length=1, max_length=64)]
@@ -175,7 +173,7 @@ class FixtureCatalog:
                         prefix.extend(chunk[: 512 - len(prefix)])
                         await run_in_threadpool(target.write, chunk)
             file = FixtureFile(
-                FIRST_FIXTURE_ID + len(self.files),
+                len(self.files) + 1,
                 path,
                 name,
                 size,

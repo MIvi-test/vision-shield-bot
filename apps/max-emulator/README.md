@@ -1,9 +1,8 @@
 # Эмулятор MAX для локального стенда
 
 Локальный HTTP-сервис для MAX-адаптера Backend на `maxapi 1.2.3`.
-S1-05 даёт сценарий v0 с текстом, тестовым фото и polling. S2-12 добавляет
-загрузку из SDK, каналы, права бота, публикацию, чтение, удаление и callback.
-S2-13 добавляет каталог входящих файлов, профили скачивания и журнал доставки.
+Стенд поддерживает polling, загрузку из SDK, каналы, права, публикацию
+и callback. Тестовые клиенты управляют входящими файлами и доставкой событий.
 Форматы основаны на [записях S1-04](../../packages/contracts/max/README.md).
 Содержание ответов и состояние заявок определяет Backend.
 [Контракт эмулятора](../../packages/contracts/max/emulator.md).
@@ -14,83 +13,31 @@ S2-13 добавляет каталог входящих файлов, проф�
 
 ```bash
 uv sync --locked
+export MAX_EMULATOR_TOKEN="$(openssl rand -hex 24)"
+export MAX_EMULATOR_MANAGEMENT_TOKEN="$(openssl rand -hex 24)"
+export MAX_EMULATOR_PUBLIC_ORIGIN=http://127.0.0.1:8081
 uv run uvicorn max_emulator:create_app --factory --app-dir apps/max-emulator --host 127.0.0.1 --port 8081 --no-access-log
 ```
 
 Один процесс. Модель хранится в памяти, байты входящих фикстур во временном
 каталоге. Перезапуск создаёт новый экземпляр с пустой историей.
-По умолчанию используется синтетический токен `local-emulator-token`.
-Для смены токена задайте переменную `MAX_EMULATOR_TOKEN` перед запуском;
-настоящий токен MAX эмулятору не нужен. `.env` автоматически не загружается.
-Интерактивное описание методов доступно на `http://localhost:8081/docs`.
-Нажмите **Authorize** (кнопка с замком), в поле **Value** вставьте значение
-`MAX_EMULATOR_TOKEN` из окружения процесса эмулятора, без слова `Bearer`.
-Подтвердите **Authorize**, затем **Close**. Теперь раскройте метод, нажмите
-**Try it out** и **Execute**: Swagger добавит заголовок авторизации сам.
-Если переменная не задана, используется синтетическое значение по умолчанию,
-описанное выше. После обновления страницы может потребоваться повторная
-авторизация. Бот Backend для проверки `GET /me` не нужен.
+Для Compose задайте оба синтетических токена в `.env`. Внутри сети Compose
+ссылки на файлы по умолчанию используют `http://max-emulator:8080`.
+Укажите `MAX_EMULATOR_PUBLIC_ORIGIN`, если клиент скачивает файлы с другого
+адреса. При прямом запуске экспортируйте все три переменные в терминале.
 
-## Отправка тестовых сообщений
+В Swagger на `http://127.0.0.1:8081/docs` нажмите **Authorize**.
+Для **EmulatorToken** введите `MAX_EMULATOR_TOKEN`, для
+**EmulatorManagementToken** введите `MAX_EMULATOR_MANAGEMENT_TOKEN`.
+Затем выберите метод и нажмите **Try it out** и **Execute**.
 
-Текст от синтетического пользователя:
+## Bot API и Management API
 
-```bash
-export MAX_EMULATOR_TOKEN=local-emulator-token
-curl -sS http://localhost:8081/__test__/messages \
-  -H "Authorization: $MAX_EMULATOR_TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d '{"user_id":2001,"text":"/start"}'
-```
-
-Фото от того же пользователя:
-
-```bash
-curl -sS http://localhost:8081/__test__/messages \
-  -H "Authorization: $MAX_EMULATOR_TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d '{"user_id":2001,"photo":true}'
-```
-
-Можно передать `text` вместе с `photo`. Служебный метод возвращает созданное
-событие и маркер после него. В v0 `chat_id` диалога совпадает с `user_id`;
-допускаются синтетические ID больше 1001. ID бота — 1001.
-Вложения содержат `type=image`, `photo_id`, синтетический `token` и URL файла
-на самом эмуляторе. `photo=true` использует одно
-[сгенерированное фото растения](assets/README.md), доступное по
-`/media/seedling.png` без авторизации. URL строится из адреса запроса добавления
-сообщения: этот адрес должен быть доступен процессу, который скачивает фото.
-Это позволяет проверить передачу настоящих байтов. Произвольные входящие
-файлы доступны через каталог S2-13, сквозной прогон с fetcher относится к S2-10.
-
-Просмотр ответов, которые клиент отправил через `POST /messages`:
-
-```bash
-curl -sS http://localhost:8081/__test__/outgoing \
-  -H "Authorization: $MAX_EMULATOR_TOKEN"
-```
-
-Без подключённого клиента список ответов остаётся пустым.
-Пути `/__test__/...` — собственный API управления эмулятором, не методы MAX.
-
-## Совместимость с v0
-
-| Метод | Поведение |
-| --- | --- |
-| `GET /me` | Синтетическая информация о боте для запуска SDK |
-| `GET /subscriptions` | Пустой список для штатной проверки SDK перед polling |
-| `GET /updates` | События `message_created` с текстом и/или фото |
-| `POST /messages?chat_id=...` или `?user_id=...` | Текстовый ответ существующему тестовому пользователю; результат `{"message": ...}` |
-| `POST /__test__/messages` | Добавление входящего сообщения |
-| `GET /__test__/outgoing` | Ответы клиента в порядке отправки |
-| `GET /media/seedling.png` | Синтетическая PNG-фикстура без авторизации |
-
-Методы API требуют заголовок `Authorization: <тестовый токен>`;
-раздача `/media/` доступна без него. Неверный или
-отсутствующий токен даёт 401. Невалидные тела и параметры дают 422.
-Текстовый ответ v0 адресуется существующему пользователю через `chat_id`
-или `user_id`. Ошибки авторизации, валидации, маркера и адресата сохраняют
-условия v0. Новые синтетические ошибки возвращают `code` и `message`.
+SDK передаёт `Authorization` с токеном Bot API. Для запросов к
+`/__test__/` нужен `X-Emulator-Token` с токеном Management API.
+Ссылки на вложения содержат ключ скачивания. Ошибки возвращают `code` и
+`message`. Неверный или отсутствующий токен даёт 401, неверный запрос
+параметров или тела — 422.
 
 `GET /updates` поддерживает `limit=1..1000` (по умолчанию 100),
 `timeout=0..90` секунд (по умолчанию 30), `types` через запятую и неотрицательный
@@ -102,8 +49,7 @@ curl -sS http://localhost:8081/__test__/outgoing \
 Фильтр пропускает неподходящие типы с продвижением маркера; пустая очередь
 ожидает подходящее событие до таймаута. Маркер за пределами журнала даёт 400.
 После перезапуска эмулятора сохранённый клиентом маркер нужно сбросить
-вместе с тестовыми данными клиента. В расширенном профиле история
-ограничена retention, описанным ниже.
+вместе с тестовыми данными клиента. Доступную историю ограничивает retention.
 Параметры и старт без маркера описаны в [контракте MAX](https://dev.max.ru/docs-api/methods/GET/updates).
 
 ## Каналы и загрузка фото в S2-12
@@ -118,23 +64,6 @@ uv run --locked pytest -q tests/test_max_emulator.py::test_maxapi_upload_publish
 свободном порту `127.0.0.1`, создаёт канал, загружает тестовое фото, проверяет
 публикацию, чтение истории, callback и удаление. В конце тест останавливает
 сервер. Для проверки достаточно зависимостей проекта.
-
-Для ручных запросов к Management API перед запуском эмулятора экспортируйте
-две переменные. В Compose их можно задать в `.env`.
-
-```bash
-export MAX_EMULATOR_MANAGEMENT_TOKEN="$(openssl rand -hex 24)"
-export MAX_EMULATOR_PUBLIC_ORIGIN=http://127.0.0.1:8081
-```
-
-Для SDK и fetcher внутри Compose используйте `http://max-emulator:8080`
-в качестве origin. Он задаёт адрес, который поддерживаемые клиенты должны
-видеть при получении upload URL и ссылок на файлы. Служебный клиент передаёт
-`X-Emulator-Token` из отдельной переменной, SDK использует свой
-`Authorization`. При включении расширенного управления старые
-`/__test__/messages` и `/__test__/outgoing` тоже используют служебный заголовок.
-В legacy-профиле эти два метода принимают прежний заголовок, а остальное
-управление выключено.
 
 Создайте тестовый канал.
 
@@ -154,8 +83,8 @@ curl -sS http://127.0.0.1:8081/__test__/channels \
 
 Один экземпляр обслуживает одного синтетического бота. Состояние ограничено
 2048 сообщениями, 2048 пользователями, 64 чатами и 2048 callback. Upload
-принимает один непустой multipart-файл до 10 МиБ по полю `data` SDK или
-`file` для служебного HTTP-клиента. Экземпляр допускает до двух одновременных
+принимает один непустой multipart-файл до 10 МиБ по полю `data`.
+Экземпляр допускает до двух одновременных
 загрузок, 128 upload-слотов и 32 МиБ сохранённых байтов. Временный файл
 парсера освобождается после запроса. Для опубликованного вложения выдаются
 сохранённые байты. Формат и размеры изображения проверяет media worker
@@ -167,32 +96,33 @@ curl -sS http://127.0.0.1:8081/__test__/channels \
 
 ## Входящие файлы и доставка событий в S2-13
 
-В расширенном профиле зарегистрируйте пользователя и файл. Тело регистрации
-содержит сырые байты. Имя в query сохраняется для отображения.
+Зарегистрируйте пользователя и файл. Тело регистрации содержит сырые байты.
+Имя в query сохраняется для отображения. Команды вызывают опубликованный
+порт на хосте, а URL в ответах строятся из `MAX_EMULATOR_PUBLIC_ORIGIN`.
 
 ```bash
-curl -sS "$MAX_EMULATOR_PUBLIC_ORIGIN/__test__/users" \
+curl -sS http://127.0.0.1:8081/__test__/users \
   -H "X-Emulator-Token: $MAX_EMULATOR_MANAGEMENT_TOKEN" \
   -H 'Content-Type: application/json' -d '{"user_id":2001}'
 
-curl -sS "$MAX_EMULATOR_PUBLIC_ORIGIN/__test__/files?name=seedling.png" \
+curl -sS 'http://127.0.0.1:8081/__test__/files?name=seedling.png' \
   -H "X-Emulator-Token: $MAX_EMULATOR_MANAGEMENT_TOKEN" \
   -H 'Content-Type: image/png' \
   --data-binary @apps/max-emulator/assets/seedling.png
 ```
 
-Для первого файла в чистом экземпляре `file_id` равен 2147483648. Укажите
+Для первого файла в чистом экземпляре `file_id` равен 1. Укажите
 ID из ответа регистрации в событии. Для `attachment_type=file` SDK получает
 обычное файловое вложение. По умолчанию используется форма фотовложения.
 
 ```bash
-curl -sS "$MAX_EMULATOR_PUBLIC_ORIGIN/__test__/events" \
+curl -sS http://127.0.0.1:8081/__test__/events \
   -H "X-Emulator-Token: $MAX_EMULATOR_MANAGEMENT_TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"events":[{"type":"message_created","user_id":2001,"file_id":2147483648}]}'
+  -d '{"events":[{"type":"message_created","user_id":2001,"file_id":1}]}'
 
-curl -sS "$MAX_EMULATOR_PUBLIC_ORIGIN/updates?marker=0&timeout=0" \
-  -H "Authorization: $MAX_EMULATOR_TOKEN"
+curl -sS http://127.0.0.1:8081/__test__/outgoing \
+  -H "X-Emulator-Token: $MAX_EMULATOR_MANAGEMENT_TOKEN"
 ```
 
 Для повтора передайте `event_id` из ответа, например
@@ -201,6 +131,10 @@ curl -sS "$MAX_EMULATOR_PUBLIC_ORIGIN/updates?marker=0&timeout=0" \
 `delivery.drop`. Задержанное событие получает marker, когда становится
 доступным через polling. Повтор получает новую позицию с прежними ID события,
 сообщения, callback и вложения.
+
+Для текстового события передайте `text` вместо `file_id`. Callback создаётся
+тем же `POST /__test__/events` с типом `message_callback` и ID сообщения с
+кнопкой.
 
 `PUT /__test__/files/{file_id}/profile` заменяет профиль целиком. Например,
 `{"mime":"application/octet-stream","chunk_bytes":512,"interval_ms":50}`
@@ -239,7 +173,7 @@ uv run ty check
 uv run pytest tests/test_max_emulator.py tests/test_max_emulator_s2_13.py
 ```
 
-Тесты в `tests/test_max_emulator.py` проверяют polling v0, авторизацию,
+Тесты в `tests/test_max_emulator.py` проверяют polling, авторизацию,
 формы ответов S1-04, временную неготовность и истечение загрузок,
 отказы при нехватке прав и параллельные операции. Интеграционные тесты
 поднимают Uvicorn на свободном порту `127.0.0.1` и проверяют SDK-пути

@@ -185,17 +185,29 @@ class ComposeSmoke:
             "'marker', (SELECT max(marker) FROM max_polling_cursors))"
         )
 
-    def api(self, path: str, body: dict | None = None) -> dict:
+    def api(
+        self,
+        path: str,
+        body: dict | bytes | None = None,
+        *,
+        mime: str = "application/json",
+    ) -> dict:
         request = urllib.request.Request(
             self.emulator_url + path,
-            data=json.dumps(body).encode() if body is not None else None,
+            data=json.dumps(body).encode() if isinstance(body, dict) else body,
             headers={
-                "Authorization": self.credentials["MAX_EMULATOR_TOKEN"],
-                "Content-Type": "application/json",
+                "X-Emulator-Token": self.credentials["MAX_EMULATOR_MANAGEMENT_TOKEN"],
+                "Content-Type": mime,
             },
         )
         with self.http.open(request, timeout=5) as response:
             return json.load(response)
+
+    def send_message(self, **content: Any) -> None:
+        self.api(
+            "/__test__/events",
+            {"events": [{"type": "message_created", "user_id": 2001, **content}]},
+        )
 
     def wait_state(self, versions: list[int], events: int) -> dict:
         deadline = time.monotonic() + 60
@@ -312,13 +324,19 @@ class ComposeSmoke:
         campaign_id = str(UUID(campaign.removeprefix("BACKEND_CAMPAIGN_ID=")))
         self.write_environment(campaign_id)
         self.run("up", "--no-build", "-d", "--no-deps", "bot")
-        self.api("/__test__/messages", {"user_id": 2001, "photo": True})
+        self.api("/__test__/users", {"user_id": 2001})
+        photo = self.api(
+            "/__test__/files?name=seedling.png",
+            (ROOT / "apps/max-emulator/assets/seedling.png").read_bytes(),
+            mime="image/png",
+        )
+        self.send_message(file_id=photo["file_id"])
         before = self.wait_state([1], 1)
         require(
             before["consents"] == 0 and before["audit"] == 1,
             "Consent granted before confirmation",
         )
-        self.api("/__test__/messages", {"user_id": 2001, "text": "/agree demo-v1"})
+        self.send_message(text="/agree demo-v1")
         agreed = self.wait_state([2], 2)
         require(
             agreed["consents"] == 1 and agreed["audit"] == 2, "Consent/audit mismatch"
@@ -329,7 +347,7 @@ class ComposeSmoke:
 
         self.run("stop", "bot")
         self.run("start", "bot")
-        self.api("/__test__/messages", {"user_id": 2001, "photo": True})
+        self.send_message(file_id=photo["file_id"])
         saved = self.wait_state([2, 1], 3)
         require(
             saved["consents"] == 1 and saved["audit"] == 3,
@@ -355,7 +373,7 @@ class ComposeSmoke:
         )
 
         self.run("stop", "notifier")
-        self.api("/__test__/messages", {"user_id": 2001, "photo": True})
+        self.send_message(file_id=photo["file_id"])
         self.wait_for_queued_reply()
         self.run("stop", "bot", "dispatcher")
         queued_state = self.state()

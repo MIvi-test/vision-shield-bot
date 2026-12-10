@@ -23,7 +23,8 @@ cp .env.example .env
 
 Заполните `POSTGRES_PASSWORD`, `RABBITMQ_PASSWORD`, все
 `RABBITMQ_PIPELINE_*_PASSWORD` и `MINIO_*_PASSWORD`, а также
-`REDIS_PASSWORD`. Для каждого поля выполните `openssl rand -hex 24`
+`REDIS_PASSWORD`, `MAX_EMULATOR_TOKEN` и `MAX_EMULATOR_MANAGEMENT_TOKEN`.
+Для каждого поля выполните `openssl rand -hex 24`
 отдельно. Имена БД и пользователя должны быть пригодны для URL.
 Compose проверяет обязательные переменные до создания контейнеров.
 При обновлении действующего стенда дополните существующий `.env`. Сохраните
@@ -125,7 +126,7 @@ Backend API и Chromium. Права хранилища и изоляцию worke
 ### Подключение MAX-эмулятора в S2-10
 
 Автономный запуск эмулятора и настройка отдельного служебного доступа
-описаны в [README](../apps/max-emulator/README.md#каналы-и-загрузка-фото-в-s2-12).
+описаны в [README](../apps/max-emulator/README.md#запуск).
 Стенд S2-13 использует временный каталог контейнера для входящих фикстур.
 Для сценария запрета редиректа одноразовый стенд задаёт
 `MAX_EMULATOR_WITNESS_ORIGIN` как адрес отдельного тестового сервиса
@@ -188,25 +189,22 @@ docker compose up -d --no-deps bot
 docker compose logs --tail=30 bot
 ```
 
-В логах должно быть `Приём заявок: включён`. Для запросов ниже экспортируйте
-в терминале `MAX_EMULATOR_TOKEN` с тем же синтетическим значением, что в `.env`.
-Адреса соответствуют портам по умолчанию.
+В логах должно быть `Приём заявок: включён`. Экспортируйте
+`MAX_EMULATOR_MANAGEMENT_TOKEN` из локального `.env` в терминале.
+Проверьте liveness Backend, затем зарегистрируйте пользователя и файл и подайте
+событие по инструкции эмулятора. [Подача тестового фото](../apps/max-emulator/README.md#входящие-файлы-и-доставка-событий-в-s2-13).
 
 ```bash
 curl -fsS http://127.0.0.1:8000/health/live
-curl -fsS http://127.0.0.1:8081/__test__/messages \
-  -H "Authorization: $MAX_EMULATOR_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"user_id":2001,"photo":true}'
-curl -fsS http://127.0.0.1:8081/__test__/outgoing \
-  -H "Authorization: $MAX_EMULATOR_TOKEN"
 ```
 
-Дождитесь ответа с UUID заявки и правилами. После подтверждённого ответа:
+Дождитесь ответа с UUID заявки и правилами в `GET /__test__/outgoing`, затем
+отправьте событие с текстом согласия.
 
 ```bash
-curl -fsS http://127.0.0.1:8081/__test__/messages \
-  -H "Authorization: $MAX_EMULATOR_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"user_id":2001,"text":"/agree demo-v1"}'
+curl -fsS http://127.0.0.1:8081/__test__/events \
+  -H "X-Emulator-Token: $MAX_EMULATOR_MANAGEMENT_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"events":[{"type":"message_created","user_id":2001,"text":"/agree demo-v1"}]}'
 docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT id, status, version FROM submissions ORDER BY created_at;"'
 ```
 

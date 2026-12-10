@@ -53,6 +53,7 @@ jobs:
             export "$key=$(openssl rand -hex 24)"
           done < <(sed -nE 's/^((POSTGRES|RABBITMQ|MINIO|REDIS)_[A-Z_]*PASSWORD)=$/\1/p' .env.example)
           export MAX_EMULATOR_TOKEN="$(openssl rand -hex 24)"
+          export MAX_EMULATOR_MANAGEMENT_TOKEN="$(openssl rand -hex 24)"
           docker compose config --quiet
 
       - name: Install locked dependencies
