@@ -3,10 +3,15 @@
 from collections.abc import Callable
 from typing import Annotated
 
+from emulator_fixtures import Characteristic, DownloadProfile
 from emulator_max_api import public_origin
 from emulator_models import (
     ChannelPermissions,
+    DeliveryOptions,
+    DeliveryRetention,
+    EventBatch,
     IncomingMessage,
+    ObjectID,
     ShortID,
     StopUpload,
     TestCallback,
@@ -36,6 +41,9 @@ def management_router(
 
     if not extended:
         return router
+
+    assert origin is not None
+    extended_origin: str = origin
 
     @router.get("/state")
     async def get_state():
@@ -122,5 +130,59 @@ def management_router(
     async def stop_upload(upload_id: int, body: StopUpload):
         async with state.changed:
             return state.uploads.stop(upload_id, body.status)
+
+    @router.post("/files", status_code=201)
+    async def register_file(
+        request: Request,
+        name: Annotated[str, Query(min_length=1, max_length=255)],
+        characteristic: Annotated[
+            list[Characteristic] | None, Query(max_length=16)
+        ] = None,
+    ):
+        file = await state.fixtures.register(request, name, characteristic or [])
+        return file.describe(extended_origin)
+
+    @router.get("/files")
+    async def get_files():
+        return {
+            "files": [
+                file.describe(extended_origin) for file in state.fixtures.files.values()
+            ]
+        }
+
+    @router.get("/files/{file_id}")
+    async def get_file(file_id: ObjectID):
+        return state.fixtures.get(file_id).describe(extended_origin)
+
+    @router.put("/files/{file_id}/profile")
+    async def configure_file(file_id: ObjectID, body: DownloadProfile):
+        return state.fixtures.configure(file_id, body).describe(extended_origin)
+
+    @router.post("/events", status_code=201)
+    async def add_events(body: EventBatch):
+        async with state.changed:
+            return state.create_events(body, extended_origin)
+
+    @router.put("/events/retention")
+    async def set_retention(body: DeliveryRetention):
+        async with state.changed:
+            state.events.set_retention(body)
+            return {"retention": body, "oldest_marker": state.events.floor}
+
+    @router.delete("/events/deliveries")
+    async def clear_deliveries():
+        async with state.changed:
+            state.events.clear_deliveries()
+            return {"marker": state.events.marker, "oldest_marker": state.events.floor}
+
+    @router.get("/events/{event_id}")
+    async def get_event(event_id: ObjectID):
+        async with state.changed:
+            return state.events.summary(event_id)
+
+    @router.post("/events/{event_id}/replay", status_code=201)
+    async def replay_event(event_id: ObjectID, body: DeliveryOptions | None = None):
+        async with state.changed:
+            return state.replay_event(event_id, body or DeliveryOptions())
 
     return router

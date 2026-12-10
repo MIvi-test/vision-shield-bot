@@ -2,6 +2,7 @@
 
 import os
 from collections.abc import Callable, Coroutine
+from contextlib import asynccontextmanager
 from pathlib import Path
 from secrets import compare_digest
 from typing import Annotated, Any
@@ -33,7 +34,7 @@ def _authorization(
     return authorize
 
 
-def _validate_origin(value: str | None) -> str | None:
+def _validate_origin(value: str | None, setting: str) -> str | None:
     if not value:
         return None
     parsed = urlsplit(value)
@@ -48,7 +49,7 @@ def _validate_origin(value: str | None) -> str | None:
         or any(char.isspace() or char in "\\?#" for char in value)
         or parsed.port == 0
     ):
-        raise ValueError("MAX_EMULATOR_PUBLIC_ORIGIN must be an HTTP(S) origin")
+        raise ValueError(f"{setting} must be an HTTP(S) origin")
     return f"{parsed.scheme}://{parsed.netloc}"
 
 
@@ -57,11 +58,17 @@ def create_app(
     *,
     management_token: str | None = None,
     public_origin: str | None = None,
+    witness_origin: str | None = None,
 ) -> FastAPI:
     expected_token = token or os.environ.get("MAX_EMULATOR_TOKEN") or LOCAL_TOKEN
     control_token = management_token or os.environ.get("MAX_EMULATOR_MANAGEMENT_TOKEN")
     origin = _validate_origin(
-        public_origin or os.environ.get("MAX_EMULATOR_PUBLIC_ORIGIN")
+        public_origin or os.environ.get("MAX_EMULATOR_PUBLIC_ORIGIN"),
+        "MAX_EMULATOR_PUBLIC_ORIGIN",
+    )
+    witness = _validate_origin(
+        witness_origin or os.environ.get("MAX_EMULATOR_WITNESS_ORIGIN"),
+        "MAX_EMULATOR_WITNESS_ORIGIN",
     )
     if control_token and control_token == expected_token:
         raise ValueError("MAX Bot API and management credentials must differ")
@@ -69,7 +76,7 @@ def create_app(
         raise ValueError(
             "Set MAX_EMULATOR_PUBLIC_ORIGIN when enabling extended management"
         )
-    state = State()
+    state = State(extended=bool(control_token), witness_origin=witness)
     bot_auth = _authorization(expected_token, "EmulatorToken", "Authorization")
     management_auth = (
         _authorization(control_token, "EmulatorManagementToken", "X-Emulator-Token")
@@ -77,7 +84,14 @@ def create_app(
         else bot_auth
     )
 
-    app = FastAPI(title="MAX emulator")
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        try:
+            yield
+        finally:
+            state.fixtures.close()
+
+    app = FastAPI(title="MAX emulator", lifespan=lifespan)
 
     @app.exception_handler(MaxError)
     async def max_error_handler(request: Request, error: MaxError):
@@ -88,7 +102,7 @@ def create_app(
         )
 
     app.include_router(bot_router(state, bot_auth, origin))
-    app.include_router(file_router(state))
+    app.include_router(file_router(state, origin))
     app.include_router(
         management_router(state, management_auth, origin, extended=bool(control_token))
     )

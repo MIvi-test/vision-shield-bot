@@ -1,5 +1,6 @@
 """HTTP routes used by the MAX SDK and its upload/download clients."""
 
+import asyncio
 from collections.abc import Callable
 from typing import Annotated, Literal
 
@@ -15,6 +16,11 @@ def public_origin(request: Request, configured_origin: str | None) -> str:
     return configured_origin or str(request.base_url).rstrip("/")
 
 
+async def wait_for_disconnect(request: Request) -> None:
+    while (await request.receive())["type"] != "http.disconnect":
+        continue
+
+
 def bot_router(state: State, authorize: Callable, origin: str | None) -> APIRouter:
     router = APIRouter(dependencies=[Depends(authorize)])
 
@@ -28,14 +34,31 @@ def bot_router(state: State, authorize: Callable, origin: str | None) -> APIRout
 
     @router.get("/updates")
     async def get_updates(
+        request: Request,
         marker: Annotated[int | None, Query(ge=0, le=2**63 - 1)] = None,
         limit: Annotated[int, Query(ge=1, le=1000)] = 100,
         timeout: Annotated[int, Query(ge=0, le=90)] = 30,
         types: str | None = None,
     ):
-        return await state.poll(
-            marker, limit, timeout, set(types.split(",")) if types else set()
+        selected_types = set(types.split(",")) if types else set()
+        if not timeout:
+            return await state.poll(marker, limit, timeout, selected_types)
+        polling = asyncio.create_task(
+            state.poll(marker, limit, timeout, selected_types)
         )
+        disconnect = asyncio.create_task(wait_for_disconnect(request))
+        try:
+            done, _ = await asyncio.wait(
+                (polling, disconnect), return_when=asyncio.FIRST_COMPLETED
+            )
+            if polling in done:
+                return polling.result()
+            disconnect.result()
+            return Response(status_code=204)
+        finally:
+            polling.cancel()
+            disconnect.cancel()
+            await asyncio.gather(polling, disconnect, return_exceptions=True)
 
     @router.post("/messages")
     async def send_message(
@@ -60,8 +83,8 @@ def bot_router(state: State, authorize: Callable, origin: str | None) -> APIRout
             str | None, Query(min_length=1, max_length=12_900)
         ] = None,
         count: Annotated[int, Query(ge=1, le=100)] = 50,
-        end: Annotated[int | None, Query(alias="from", ge=0)] = None,
-        start: Annotated[int | None, Query(alias="to", ge=0)] = None,
+        start: Annotated[int | None, Query(alias="from", ge=0)] = None,
+        end: Annotated[int | None, Query(alias="to", ge=0)] = None,
     ):
         if (chat_id is None) == (message_ids is None):
             raise MaxError(
@@ -149,7 +172,7 @@ def bot_router(state: State, authorize: Callable, origin: str | None) -> APIRout
     return router
 
 
-def file_router(state: State) -> APIRouter:
+def file_router(state: State, origin: str | None) -> APIRouter:
     # Capability URLs carry their own credentials. The Bot API key is not needed.
     router = APIRouter(include_in_schema=False)
 
@@ -179,5 +202,12 @@ def file_router(state: State) -> APIRouter:
             media_type=file.media_type,
             headers={"X-Content-Type-Options": "nosniff"},
         )
+
+    if state.extended:
+        assert origin is not None
+
+        @router.get("/fixture-media/{file_key}")
+        async def download_fixture(file_key: ShortID):
+            return state.fixtures.download(file_key, origin)
 
     return router

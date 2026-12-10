@@ -26,6 +26,7 @@ PERMISSIONS: tuple[Permission, ...] = (
 UserID = Annotated[int, Field(gt=BOT_ID, le=2**63 - 1)]
 ChannelID = Annotated[int, Field(ge=-(2**63), lt=0)]
 ShortID = Annotated[str, Field(min_length=1, max_length=128)]
+ObjectID = Annotated[int, Field(ge=1, le=2**63 - 1)]
 
 
 class InputModel(BaseModel):
@@ -119,6 +120,60 @@ class TestCallback(InputModel):
     message_id: ShortID
     user_id: UserID
     payload: str = Field(min_length=1, max_length=1024)
+
+
+class DeliveryOptions(InputModel):
+    delay_ms: int = Field(default=0, ge=0, le=90_000)
+    drop: bool = False
+
+    @model_validator(mode="after")
+    def check_drop(self):
+        if self.drop and self.delay_ms:
+            raise ValueError("A dropped delivery cannot also be delayed")
+        return self
+
+
+class MessageEvent(InputModel):
+    type: Literal["message_created"]
+    user_id: UserID
+    chat_id: ChannelID | None = None
+    text: str = Field(default="", max_length=4000)
+    file_id: ObjectID | None = None
+    attachment_type: Literal["image", "file"] = "image"
+    forward_message_id: ShortID | None = None
+    delivery: DeliveryOptions = Field(default_factory=DeliveryOptions)
+
+    @model_validator(mode="after")
+    def require_content(self):
+        if not (self.text or self.file_id or self.forward_message_id):
+            raise ValueError("Provide text, a file_id, or a forward_message_id")
+        return self
+
+
+class CallbackEvent(TestCallback):
+    type: Literal["message_callback"]
+    delivery: DeliveryOptions = Field(default_factory=DeliveryOptions)
+
+
+EventInput = Annotated[MessageEvent | CallbackEvent, Field(discriminator="type")]
+
+
+class EventBatch(InputModel):
+    events: list[EventInput] = Field(min_length=1, max_length=100)
+    order: list[int] | None = Field(default=None, max_length=100)
+
+    @model_validator(mode="after")
+    def check_order(self):
+        if self.order is not None and sorted(self.order) != list(
+            range(len(self.events))
+        ):
+            raise ValueError("Order must be a permutation of zero-based event indexes")
+        return self
+
+
+class DeliveryRetention(InputModel):
+    count: int = Field(default=512, ge=1, le=2048)
+    ttl_ms: int | None = Field(default=None, ge=1, le=3_600_000)
 
 
 class CallbackAnswer(InputModel):

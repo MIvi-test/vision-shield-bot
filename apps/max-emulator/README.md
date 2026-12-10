@@ -3,6 +3,7 @@
 Локальный HTTP-сервис для MAX-адаптера Backend на `maxapi 1.2.3`.
 S1-05 даёт сценарий v0 с текстом, тестовым фото и polling. S2-12 добавляет
 загрузку из SDK, каналы, права бота, публикацию, чтение, удаление и callback.
+S2-13 добавляет каталог входящих файлов, профили скачивания и журнал доставки.
 Форматы основаны на [записях S1-04](../../packages/contracts/max/README.md).
 Содержание ответов и состояние заявок определяет Backend.
 [Контракт эмулятора](../../packages/contracts/max/emulator.md).
@@ -16,7 +17,8 @@ uv sync --locked
 uv run uvicorn max_emulator:create_app --factory --app-dir apps/max-emulator --host 127.0.0.1 --port 8081 --no-access-log
 ```
 
-Один процесс, данные в памяти. Перезапуск очищает сообщения, ответы и маркеры.
+Один процесс. Модель хранится в памяти, байты входящих фикстур во временном
+каталоге. Перезапуск создаёт новый экземпляр с пустой историей.
 По умолчанию используется синтетический токен `local-emulator-token`.
 Для смены токена задайте переменную `MAX_EMULATOR_TOKEN` перед запуском;
 настоящий токен MAX эмулятору не нужен. `.env` автоматически не загружается.
@@ -59,7 +61,7 @@ curl -sS http://localhost:8081/__test__/messages \
 `/media/seedling.png` без авторизации. URL строится из адреса запроса добавления
 сообщения: этот адрес должен быть доступен процессу, который скачивает фото.
 Это позволяет проверить передачу настоящих байтов. Произвольные входящие
-файлы относятся к S2-13, сквозной прогон с fetcher к S2-10.
+файлы доступны через каталог S2-13, сквозной прогон с fetcher относится к S2-10.
 
 Просмотр ответов, которые клиент отправил через `POST /messages`:
 
@@ -100,8 +102,8 @@ curl -sS http://localhost:8081/__test__/outgoing \
 Фильтр пропускает неподходящие типы с продвижением маркера; пустая очередь
 ожидает подходящее событие до таймаута. Маркер за пределами журнала даёт 400.
 После перезапуска эмулятора сохранённый клиентом маркер нужно сбросить
-вместе с тестовыми данными клиента. TTL, rate limit и удаление прочитанных
-событий не моделируются.
+вместе с тестовыми данными клиента. В расширенном профиле история
+ограничена retention, описанным ниже.
 Параметры и старт без маркера описаны в [контракте MAX](https://dev.max.ru/docs-api/methods/GET/updates).
 
 ## Каналы и загрузка фото в S2-12
@@ -179,8 +181,63 @@ asyncio.run(main())
 в файловом пути приложения.
 
 Сброс `DELETE /__test__/state` предназначен для отдельного тестового запуска.
-Остановите polling и загрузки перед сбросом и смените `MAX_SOURCE_ID` Backend.
+Остановите polling и файловые передачи перед сбросом и смените `MAX_SOURCE_ID` Backend.
 [Порядок сброса](../../docs/operations.md#остановка-перезапуск-и-данные).
+
+## Входящие файлы и доставка событий в S2-13
+
+В расширенном профиле зарегистрируйте пользователя и файл. Тело регистрации
+содержит сырые байты. Имя в query сохраняется для отображения.
+
+```bash
+curl -sS "$MAX_EMULATOR_PUBLIC_ORIGIN/__test__/users" \
+  -H "X-Emulator-Token: $MAX_EMULATOR_MANAGEMENT_TOKEN" \
+  -H 'Content-Type: application/json' -d '{"user_id":2001}'
+
+curl -sS "$MAX_EMULATOR_PUBLIC_ORIGIN/__test__/files?name=seedling.png" \
+  -H "X-Emulator-Token: $MAX_EMULATOR_MANAGEMENT_TOKEN" \
+  -H 'Content-Type: image/png' \
+  --data-binary @apps/max-emulator/assets/seedling.png
+```
+
+Для первого файла в чистом экземпляре `file_id` равен 2147483648. Укажите
+ID из ответа регистрации в событии. Для `attachment_type=file` SDK получает
+обычное файловое вложение. По умолчанию используется форма фотовложения.
+
+```bash
+curl -sS "$MAX_EMULATOR_PUBLIC_ORIGIN/__test__/events" \
+  -H "X-Emulator-Token: $MAX_EMULATOR_MANAGEMENT_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"events":[{"type":"message_created","user_id":2001,"file_id":2147483648}]}'
+
+curl -sS "$MAX_EMULATOR_PUBLIC_ORIGIN/updates?marker=0&timeout=0" \
+  -H "Authorization: $MAX_EMULATOR_TOKEN"
+```
+
+Для повтора передайте `event_id` из ответа, например
+`POST /__test__/events/1/replay`. Пакет принимает порядок `order` как
+перестановку индексов с нуля, а элемент принимает `delivery.delay_ms` или
+`delivery.drop`. Задержанное событие получает marker, когда становится
+доступным через polling. Повтор получает новую позицию с прежними ID события,
+сообщения, callback и вложения.
+
+`PUT /__test__/files/{file_id}/profile` заменяет профиль целиком. Например,
+`{"mime":"application/octet-stream","chunk_bytes":512,"interval_ms":50}`
+изменяет MIME и темп скачивания. `{}` восстанавливает штатную раздачу.
+Редирект задают ID файла этого экземпляра или значением `witness`. Для
+второго варианта стенд заранее задаёт `MAX_EMULATOR_WITNESS_ORIGIN` как
+origin изолированного сервиса со служебным маршрутом `/witness`.
+
+Каталог принимает до 128 файлов, до 16 МиБ на файл, до 40 МиБ суммарно и
+до восьми одновременных файловых передач каталога. Пустые и повреждённые
+байты допустимы как тестовые данные. Первичный формат определяется по
+известным сигнатурам. Проверку целостности выполняет media worker.
+Сброс и штатная остановка освобождают временный каталог.
+
+По умолчанию polling хранит 512 позиций. `PUT /__test__/events/retention`
+задаёт другое число или TTL. Устаревший marker получает синтетический
+`409 marker.expired`. Нижняя граница `oldest_marker` доступна в
+`GET /__test__/state`. [Формы запросов и правила доставки](../../packages/contracts/max/emulator.md#каталог-файлов-s2-13).
 
 ## Подключение maxapi и передача Dev2
 
@@ -215,7 +272,7 @@ bot.set_api_url("http://localhost:8081")
 uv run ruff check .
 uv run ruff format --check .
 uv run ty check
-uv run pytest
+uv run pytest tests/test_max_emulator.py tests/test_max_emulator_s2_13.py
 ```
 
 Тесты в `tests/test_max_emulator.py` проверяют polling v0, авторизацию,

@@ -2,15 +2,22 @@
 
 import asyncio
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from emulator_events import EventLog
+from emulator_fixtures import FixtureCatalog
 from emulator_models import (
     BOT_ID,
     PERMISSIONS,
+    CallbackEvent,
+    DeliveryOptions,
+    EventBatch,
     ImageAttachment,
     IncomingMessage,
     MaxError,
+    MessageEvent,
     OutgoingMessage,
     Permission,
     TestCallback,
@@ -87,36 +94,53 @@ class Message:
 class State:
     """Call transitions under changed. Waiting polls release the lock."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        extended: bool = False,
+        clock: Callable[[], float] = time.monotonic,
+        witness_origin: str | None = None,
+    ) -> None:
         self.changed = asyncio.Condition()
-        self.active_polls = 0
+        self.extended = extended
+        self.clock = clock
+        self.witness_origin = witness_origin
         self._clear()
 
     def _clear(self) -> None:
         self.users: dict[int, int] = {}
         self.channels: dict[int, Channel] = {}
         self.messages: dict[str, Message] = {}
-        self.updates: list[dict] = []
+        self.events = EventLog(self.changed, self.clock, extended=self.extended)
+        self.fixtures = FixtureCatalog(self.clock, self.witness_origin)
         self.callbacks: dict[str, dict] = {}
         self.answers: dict[str, str | None] = {}
         self.uploads = UploadStore()
         self.sequence = 0
 
     def reset(self) -> None:
-        if self.active_polls or self.uploads.receiving:
+        if self.events.active_polls or self.uploads.receiving or self.fixtures.active:
             raise MaxError(
-                409, "emulator.busy", "Stop active polls and uploads before resetting"
+                409,
+                "emulator.busy",
+                "Stop active polls and file transfers before resetting",
             )
+        self.fixtures.close()
         self._clear()
 
     def summary(self) -> dict:
+        self.events.refresh()
         return {
             "users": len(self.users),
             "channels": len(self.channels),
             "messages": sum(not message.deleted for message in self.messages.values()),
-            "marker": len(self.updates),
+            "marker": self.events.marker,
             "callbacks": len(self.callbacks),
             "uploads": len(self.uploads.slots),
+            "files": len(self.fixtures.files),
+            "events": len(self.events.events),
+            "oldest_marker": self.events.floor,
+            "pending_deliveries": len(self.events.pending),
         }
 
     def ensure_user(self, user_id: int, now: int) -> dict:
@@ -163,7 +187,13 @@ class State:
             raise MaxError(429, "emulator.capacity", "Message capacity exhausted")
 
     def _make_message(
-        self, chat_id: int, text: str, now: int, *, incoming: bool
+        self,
+        chat_id: int,
+        text: str,
+        now: int,
+        *,
+        incoming: bool,
+        sender_id: int | None = None,
     ) -> dict:
         self.sequence += 1
         chat_type = self.channels[chat_id].type if chat_id < 0 else "dialog"
@@ -179,22 +209,25 @@ class State:
         if chat_type == "dialog":
             data["recipient"]["user_id"] = BOT_ID if incoming else chat_id
         if chat_type != "channel":
-            data["sender"] = user(chat_id if incoming else BOT_ID, now)
-        else:
+            data["sender"] = user(sender_id if sender_id is not None else BOT_ID, now)
+        elif not incoming:
             data["stat"] = {"views": 0}
         self.messages[data["body"]["mid"]] = Message(chat_id, data, incoming)
         return data
 
     def _append_update(self, update: dict) -> dict:
-        self.updates.append(update)
-        self.changed.notify_all()
-        return {"update": update, "marker": len(self.updates)}
+        event = self.events.add(update)
+        delivery = self.events.schedule([(event, DeliveryOptions())])[0]
+        return {"update": update, "marker": delivery.marker}
 
     def inject_message(self, body: IncomingMessage, seedling_url: str) -> dict:
         self._check_message_capacity()
+        self.events.check_capacity(1, [])
         now = timestamp_ms()
         self.ensure_user(body.user_id, now)
-        message = self._make_message(body.user_id, body.text, now, incoming=True)
+        message = self._make_message(
+            body.user_id, body.text, now, incoming=True, sender_id=body.user_id
+        )
         if body.photo:
             seq = message["body"]["seq"]
             message["body"]["attachments"] = [
@@ -215,6 +248,93 @@ class State:
                 "message": message,
             }
         )
+
+    def create_events(self, batch: EventBatch, origin: str) -> dict:
+        messages = sum(isinstance(item, MessageEvent) for item in batch.events)
+        callbacks = len(batch.events) - messages
+        if len(self.messages) + messages > MAX_MESSAGES:
+            raise MaxError(429, "emulator.capacity", "Message capacity exhausted")
+        if len(self.callbacks) + callbacks > MAX_CALLBACKS:
+            raise MaxError(429, "emulator.capacity", "Callback capacity exhausted")
+        for item in batch.events:
+            if item.user_id not in self.users:
+                raise MaxError(404, "user.not.found", "Unknown test user")
+            if isinstance(item, CallbackEvent):
+                self._callback_message(item)
+            else:
+                if item.chat_id is not None:
+                    self.channel(item.chat_id)
+                if item.file_id is not None:
+                    self.fixtures.get(item.file_id)
+                if item.forward_message_id is not None:
+                    self._live_message(item.forward_message_id)
+        self.events.check_capacity(
+            len(batch.events), [item.delivery for item in batch.events]
+        )
+
+        entries = [
+            (
+                self.events.add(
+                    self._make_callback(item, self.messages[item.message_id])
+                    if isinstance(item, CallbackEvent)
+                    else self._make_message_event(item, origin)
+                ),
+                item.delivery,
+            )
+            for item in batch.events
+        ]
+        order = batch.order if batch.order is not None else range(len(entries))
+        markers = {
+            entry.event.id: entry.marker
+            for entry in self.events.schedule([entries[index] for index in order])
+        }
+        return {
+            "events": [
+                {
+                    "event_id": event.id,
+                    "update": event.update,
+                    "marker": markers[event.id],
+                }
+                for event, _ in entries
+            ]
+        }
+
+    def _make_message_event(self, item: MessageEvent, origin: str) -> dict:
+        now = timestamp_ms()
+        self.users[item.user_id] = now
+        message = self._make_message(
+            item.chat_id if item.chat_id is not None else item.user_id,
+            item.text,
+            now,
+            incoming=True,
+            sender_id=item.user_id,
+        )
+        if item.file_id is not None:
+            file = self.fixtures.get(item.file_id)
+            message["body"]["attachments"] = [
+                file.attachment(origin, item.attachment_type)
+            ]
+        if item.forward_message_id is not None:
+            source = self.messages[item.forward_message_id]
+            message["link"] = {
+                "type": "forward",
+                "message": source.data["body"],
+                "chat_id": source.chat_id,
+            }
+        update = {
+            "update_type": "message_created",
+            "timestamp": now,
+            "message": message,
+        }
+        if "sender" in message:
+            update["user_locale"] = "ru"
+        return update
+
+    def replay_event(self, event_id: int, options: DeliveryOptions) -> dict:
+        event = self.events.get(event_id)
+        self.events.check_capacity(0, [options])
+        delivery = self.events.schedule([(event, options)])[0]
+        return {"event_id": event.id, "update": event.update, "marker": delivery.marker}
 
     def send_message(self, chat_id: int, body: OutgoingMessage, origin: str) -> dict:
         self.require_access(chat_id, "write")
@@ -275,10 +395,18 @@ class State:
             if not message.incoming and not message.deleted
         ]
 
-    def inject_callback(self, body: TestCallback) -> dict:
-        message = self.messages.get(body.message_id)
+    def _live_message(self, message_id: str) -> Message:
+        message = self.messages.get(message_id)
         if message is None or message.deleted:
-            raise MaxError(404, "message.not.found", "Unknown callback message")
+            raise MaxError(404, "message.not.found", "Unknown test message")
+        return message
+
+    def _callback_message(self, body: TestCallback) -> Message:
+        message = self._live_message(body.message_id)
+        if message.chat_id > 0 and body.user_id != message.chat_id:
+            raise MaxError(
+                400, "callback.invalid", "Callback user does not belong to this dialog"
+            )
         callbacks = (
             button["payload"]
             for attachment in message.data["body"].get("attachments", [])
@@ -290,8 +418,16 @@ class State:
             raise MaxError(
                 400, "callback.invalid", "No callback button with that payload"
             )
+        return message
+
+    def inject_callback(self, body: TestCallback) -> dict:
+        message = self._callback_message(body)
         if len(self.callbacks) >= MAX_CALLBACKS:
             raise MaxError(429, "emulator.capacity", "Callback capacity exhausted")
+        self.events.check_capacity(1, [])
+        return self._append_update(self._make_callback(body, message))
+
+    def _make_callback(self, body: TestCallback, message: Message) -> dict:
         now = timestamp_ms()
         sender = self.ensure_user(body.user_id, now)
         callback_id = f"mock-callback-{len(self.callbacks) + 1}"
@@ -310,7 +446,7 @@ class State:
             },
         }
         self.callbacks[callback_id] = update
-        return self._append_update(update)
+        return update
 
     def answer_callback(self, callback_id: str, notification: str | None) -> dict:
         self.callback_status(callback_id)
@@ -326,30 +462,4 @@ class State:
         self, marker: int | None, limit: int, timeout: int, types: set[str]
     ) -> dict:
         async with self.changed:
-            self.active_polls += 1
-            try:
-                return await self._poll_locked(marker, limit, timeout, types)
-            finally:
-                self.active_polls -= 1
-
-    async def _poll_locked(
-        self, marker: int | None, limit: int, timeout: int, types: set[str]
-    ) -> dict:
-        cursor = max(len(self.updates) - 1, 0) if marker is None else marker
-        if cursor > len(self.updates):
-            raise MaxError(400, "marker.invalid", "Unknown marker")
-        deadline = asyncio.get_running_loop().time() + timeout
-        while True:
-            updates = []
-            while cursor < len(self.updates) and len(updates) < limit:
-                event = self.updates[cursor]
-                cursor += 1
-                if not types or event["update_type"] in types:
-                    updates.append(event)
-            remaining = deadline - asyncio.get_running_loop().time()
-            if updates or remaining <= 0:
-                return {"updates": updates, "marker": cursor}
-            try:
-                await asyncio.wait_for(self.changed.wait(), remaining)
-            except TimeoutError:
-                return {"updates": [], "marker": cursor}
+            return await self.events.poll(marker, limit, timeout, types)

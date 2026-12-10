@@ -14,6 +14,7 @@ from maxapi import Bot, Dispatcher
 from maxapi.enums.update import UpdateType
 from maxapi.methods.types.getted_updates import process_update_request
 from maxapi.types import MessageCreated
+from maxapi.types.attachments.attachment import PhotoAttachmentPayload
 from maxapi.types.input_media import InputMediaBuffer
 
 HEADERS = {"Authorization": LOCAL_TOKEN}
@@ -199,7 +200,7 @@ async def test_incoming_matches_recorded_core_shape(client, fixture, content):
 
 
 @asynccontextmanager
-async def live_emulator(management_token=None):
+async def live_emulator(management_token=None, witness_origin=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
@@ -209,6 +210,7 @@ async def live_emulator(management_token=None):
                     token=LOCAL_TOKEN,
                     management_token=management_token,
                     public_origin=origin if management_token else None,
+                    witness_origin=witness_origin,
                 ),
                 log_level="error",
                 lifespan="off",
@@ -225,6 +227,207 @@ async def live_emulator(management_token=None):
         finally:
             server.should_exit = True
             await asyncio.wait_for(task, 5)
+
+
+async def test_maxapi_history_time_range_over_http(monkeypatch):
+    management_token = secrets.token_urlsafe(24)
+    controls = {"X-Emulator-Token": management_token}
+    timestamp = 1_800_000_000_000
+    monkeypatch.setattr("emulator_state.timestamp_ms", lambda: timestamp)
+    async with (
+        live_emulator(management_token) as origin,
+        httpx.AsyncClient(base_url=origin, headers=HEADERS) as client,
+    ):
+        await create_channel(client, controls)
+        first = timestamp + 1000
+        last = first + 2000
+        for timestamp, label in (
+            (first - 1000, "before"),
+            (first, "from"),
+            (first + 1000, "inside"),
+            (last, "to"),
+            (last + 1000, "after"),
+        ):
+            sent = await client.post(
+                "/messages", params={"chat_id": CHANNEL_ID}, json={"text": label}
+            )
+            assert sent.status_code == 200
+        bot = Bot(token=LOCAL_TOKEN, auto_requests=False)
+        bot.set_api_url(origin)
+        try:
+            window = await bot.get_messages(
+                chat_id=CHANNEL_ID, from_time=first, to_time=last
+            )
+            since = await bot.get_messages(chat_id=CHANNEL_ID, from_time=first)
+            until = await bot.get_messages(chat_id=CHANNEL_ID, to_time=last)
+            assert [item.body.text for item in window.messages if item.body] == [
+                "to",
+                "inside",
+                "from",
+            ]
+            assert [item.body.text for item in since.messages if item.body] == [
+                "after",
+                "to",
+                "inside",
+                "from",
+            ]
+            assert [item.body.text for item in until.messages if item.body] == [
+                "to",
+                "inside",
+                "from",
+                "before",
+            ]
+        finally:
+            await bot.close_session()
+        inverted = await client.get(
+            "/messages", params={"chat_id": CHANNEL_ID, "from": last, "to": first}
+        )
+        assert inverted.status_code == 400
+        assert inverted.json()["code"] == "message.range"
+
+
+async def test_fixture_abort_and_poll_disconnect_over_http():
+    management_token = secrets.token_urlsafe(24)
+    controls = {"X-Emulator-Token": management_token}
+    async with (
+        live_emulator(management_token) as url,
+        httpx.AsyncClient(base_url=url, trust_env=False) as client,
+    ):
+        content = PHOTO.read_bytes()
+        registered = await client.post(
+            "/__test__/files?name=seedling.png",
+            headers={**controls, "Content-Type": "image/png"},
+            content=content,
+        )
+        assert registered.status_code == 201
+        file = registered.json()
+        user = await client.post(
+            "/__test__/users", headers=controls, json={"user_id": 2001}
+        )
+        assert user.status_code == 201
+        response = await client.post(
+            "/__test__/events",
+            headers=controls,
+            json={
+                "events": [
+                    {
+                        "type": "message_created",
+                        "user_id": 2001,
+                        "file_id": file["file_id"],
+                    }
+                ],
+            },
+        )
+        assert response.status_code == 201
+        event = response.json()["events"][0]
+        bot = Bot(token=LOCAL_TOKEN, auto_requests=False)
+        bot.set_api_url(url)
+        try:
+            updates = await bot.get_updates(
+                marker=0, timeout=0, types=[UpdateType.MESSAGE_CREATED]
+            )
+            parsed = await process_update_request(updates, bot)
+            assert len(parsed) == 1
+            assert isinstance(parsed[0], MessageCreated)
+            body = parsed[0].message.body
+            assert body is not None and body.attachments
+            payload = body.attachments[0].payload
+            assert isinstance(payload, PhotoAttachmentPayload)
+            assert payload.url == file["url"]
+            assert (await client.get(payload.url)).content == content
+            assert updates["marker"] == event["marker"] == 1
+        finally:
+            await bot.close_session()
+        profile_path = f"/__test__/files/{file['file_id']}/profile"
+        for omit_length in (False, True):
+            profile = await client.put(
+                profile_path,
+                headers=controls,
+                json={
+                    "chunk_bytes": 17,
+                    "interval_ms": 5,
+                    "abort_after_bytes": 50,
+                    "omit_content_length": omit_length,
+                },
+            )
+            assert profile.status_code == 200
+            received = bytearray()
+            async with client.stream("GET", file["url"]) as response:
+                assert response.status_code == 200
+                assert ("Content-Length" not in response.headers) == omit_length
+                with pytest.raises(httpx.RemoteProtocolError):
+                    async for piece in response.aiter_raw():
+                        received.extend(piece)
+            assert received == content[:50]
+        assert (
+            await client.put(profile_path, headers=controls, json={})
+        ).status_code == 200
+        assert (await client.get(file["url"])).content == content
+
+        pending = asyncio.create_task(
+            client.get("/updates?types=message_callback&timeout=30", headers=HEADERS)
+        )
+        try:
+            async with asyncio.timeout(2):
+                while True:
+                    response = await client.delete("/__test__/state", headers=controls)
+                    if response.status_code == 409:
+                        break
+                    assert response.status_code == 200
+        finally:
+            pending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await pending
+        async with asyncio.timeout(2):
+            while True:
+                response = await client.delete("/__test__/state", headers=controls)
+                if response.status_code == 200:
+                    break
+                assert response.status_code == 409
+                await asyncio.sleep(0.01)
+
+
+async def test_fixture_redirect_only_points_to_isolated_witness():
+    requests = []
+
+    async def record(reader, writer):
+        requests.append(await reader.readuntil(b"\r\n\r\n"))
+        writer.write(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+        )
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
+
+    witness = await asyncio.start_server(record, "127.0.0.1", 0)
+    management_token = secrets.token_urlsafe(24)
+    controls = {"X-Emulator-Token": management_token}
+    async with (
+        witness,
+        live_emulator(
+            management_token, f"http://127.0.0.1:{witness.sockets[0].getsockname()[1]}"
+        ) as url,
+        httpx.AsyncClient(base_url=url, trust_env=False) as client,
+    ):
+        file = (
+            await client.post(
+                "/__test__/files?name=redirect.bin",
+                headers=controls,
+                content=b"fixture",
+            )
+        ).json()
+        profile = await client.put(
+            f"/__test__/files/{file['file_id']}/profile",
+            json={"redirect": "witness"},
+            headers=controls,
+        )
+        assert profile.status_code == 200
+        response = await client.get(file["url"], follow_redirects=False)
+        assert response.status_code == 302
+        assert requests == []
+        assert (await client.get(file["url"], follow_redirects=True)).text == "ok"
+        assert len(requests) == 1
+        assert requests[0].startswith(b"GET /witness ")
 
 
 def test_maxapi_over_http_receives_text_photo_and_stores_reply():
