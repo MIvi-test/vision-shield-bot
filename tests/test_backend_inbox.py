@@ -98,6 +98,13 @@ def test_failed_batch_rolls_back_events_and_marker(db_engine):
     assert event_count(db_engine) == 0
 
 
+def test_real_source_initial_marker_persists(db_engine):
+    store = InboxStore(db_engine, "real-source", 42, initial_marker=None)
+    assert store.marker() is None
+    store.save_batch(None, 42, [message()])
+    assert InboxStore(db_engine, "real-source", 42, initial_marker=None).marker() == 42
+
+
 def test_stale_poller_cannot_overwrite_marker(db_engine):
     store = InboxStore(db_engine, "stale", 1001)
     assert store.marker() == 0

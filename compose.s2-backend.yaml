@@ -1,0 +1,113 @@
+# Optional real-MAX Backend overlay for the S2-01 Compose from develop.
+# Use only with a dedicated test bot and explicitly verified MAX domains.
+x-s2-process: &s2-process
+  image: vision-shield-backend:local
+  init: true
+  cpus: 0.25
+  mem_limit: 256m
+  memswap_limit: 256m
+  pids_limit: 128
+  read_only: true
+  tmpfs: ["/tmp:size=64m,mode=1777"]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: on-failure
+  stop_signal: SIGINT
+  stop_grace_period: 40s
+
+x-s2-common: &s2-common
+  BACKEND_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-vision_shield}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-vision_shield}
+  MAX_MODE: polling
+  MAX_BOT_TOKEN: ${MAX_BOT_TOKEN:?Set MAX_BOT_TOKEN}
+  MAX_SOURCE_ID: ${MAX_SOURCE_ID:?Set MAX_SOURCE_ID}
+  BACKEND_DELIVERY_MODE: broker
+  BACKEND_RATE_LIMIT_MODE: enforce
+  BACKEND_REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379/0
+  BACKEND_OUTBOUND_LIMIT: ${BACKEND_OUTBOUND_LIMIT:-2}
+  BACKEND_OUTBOUND_WINDOW_MS: ${BACKEND_OUTBOUND_WINDOW_MS:-1000}
+  BACKEND_INBOUND_LIMIT: ${BACKEND_INBOUND_LIMIT:-10}
+  BACKEND_INBOUND_WINDOW_MS: ${BACKEND_INBOUND_WINDOW_MS:-60000}
+
+services:
+  bot:
+    environment:
+      <<: *s2-common
+      BACKEND_CAMPAIGN_ID: ${BACKEND_CAMPAIGN_ID:?Set BACKEND_CAMPAIGN_ID}
+    depends_on:
+      redis: {condition: service_healthy}
+
+  dispatcher:
+    environment: *s2-common
+
+  notifier:
+    environment: *s2-common
+    depends_on:
+      redis: {condition: service_healthy}
+
+  backend:
+    environment:
+      BACKEND_PREVIEW_ENABLED: "true"
+      BACKEND_PREVIEW_ENDPOINT: http://minio:9000
+      BACKEND_PREVIEW_ACCESS_KEY: pipeline-api
+      BACKEND_PREVIEW_SECRET_KEY: ${MINIO_API_PASSWORD:?Set MINIO_API_PASSWORD}
+
+  quarantine-fetcher:
+    <<: *s2-process
+    profiles: [s2-max]
+    command: [python, apps/backend/run_quarantine.py]
+    environment:
+      <<: *s2-common
+      BACKEND_ATTACHMENT_HOSTS: ${BACKEND_ATTACHMENT_HOSTS:?Set BACKEND_ATTACHMENT_HOSTS}
+      BACKEND_QUARANTINE_ENDPOINT: http://minio:9000
+      BACKEND_QUARANTINE_ACCESS_KEY: pipeline-fetch
+      BACKEND_QUARANTINE_SECRET_KEY: ${MINIO_FETCH_PASSWORD:?Set MINIO_FETCH_PASSWORD}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      storage-init: {condition: service_completed_successfully}
+
+  media-dispatcher:
+    <<: *s2-process
+    profiles: [s2-max]
+    command: [python, apps/backend/run_media_dispatcher.py]
+    environment:
+      BACKEND_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-vision_shield}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-vision_shield}
+      BACKEND_MEDIA_DISPATCH_AMQP_URL: amqp://pipeline-dispatcher:${RABBITMQ_PIPELINE_DISPATCHER_PASSWORD:?Set RABBITMQ_PIPELINE_DISPATCHER_PASSWORD}@rabbitmq:5672/pipeline
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      rabbitmq-init: {condition: service_completed_successfully}
+
+  media-results:
+    <<: *s2-process
+    profiles: [s2-max]
+    command: [python, apps/backend/run_media_results.py]
+    environment:
+      BACKEND_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-vision_shield}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-vision_shield}
+      BACKEND_RESULTS_AMQP_URL: amqp://pipeline-backend-results:${RABBITMQ_PIPELINE_RESULTS_PASSWORD:?Set RABBITMQ_PIPELINE_RESULTS_PASSWORD}@rabbitmq:5672/pipeline
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      rabbitmq-init: {condition: service_completed_successfully}
+
+  decision-notifier:
+    <<: *s2-process
+    profiles: [s2-max]
+    command: [python, apps/backend/run_decision_notifier.py]
+    environment: *s2-common
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+
+  publisher:
+    <<: *s2-process
+    profiles: [s2-max]
+    command: [python, apps/backend/run_publisher.py]
+    environment:
+      <<: *s2-common
+      BACKEND_PUBLISHER_ENDPOINT: http://minio:9000
+      BACKEND_PUBLISHER_ACCESS_KEY: pipeline-publisher
+      BACKEND_PUBLISHER_SECRET_KEY: ${MINIO_PUBLISHER_PASSWORD:?Set MINIO_PUBLISHER_PASSWORD}
+      BACKEND_PUBLICATION_CHAT_ID: ${BACKEND_PUBLICATION_CHAT_ID:?Set BACKEND_PUBLICATION_CHAT_ID}
+      BACKEND_MAX_UPLOAD_HOSTS: ${BACKEND_MAX_UPLOAD_HOSTS:?Set BACKEND_MAX_UPLOAD_HOSTS}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+      storage-init: {condition: service_completed_successfully}

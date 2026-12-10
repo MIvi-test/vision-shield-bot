@@ -1,0 +1,101 @@
+"""Conservative MAX image publisher; URL and upload token stay in memory."""
+
+import asyncio
+import json
+
+import aiohttp
+from maxapi.enums import UploadType
+from maxapi.types import AttachmentUpload
+from maxapi.types.attachments.upload import AttachmentPayload
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from backend.database import InboxEvent, PublicationOperation, Submission
+from backend.fetcher import PublicResolver, checked_url
+from backend.preview import read_preview
+from backend.publication import PublicationAttempt
+
+
+def pending_publications(engine, *, source_id: str, bot_id: int, limit: int = 100):
+    with Session(engine) as session:
+        return list(
+            session.scalars(
+                select(PublicationOperation.id)
+                .join(Submission, Submission.id == PublicationOperation.submission_id)
+                .join(InboxEvent, InboxEvent.id == Submission.source_inbox_event_id)
+                .where(
+                    PublicationOperation.state == "pending",
+                    InboxEvent.source_id == source_id,
+                    InboxEvent.bot_id == bot_id,
+                )
+                .order_by(PublicationOperation.created_at, PublicationOperation.id)
+                .limit(limit)
+            )
+        )
+
+
+async def upload_image(url: str, data: bytes, *, allowed_hosts: frozenset[str]) -> str:
+    checked_url(url, allowed_hosts)
+    connector = aiohttp.TCPConnector(resolver=PublicResolver(), use_dns_cache=False)
+    timeout = aiohttp.ClientTimeout(total=30)
+    try:
+        async with (
+            asyncio.timeout(30),
+            connector,
+            aiohttp.ClientSession(
+                connector=connector, timeout=timeout, trust_env=False
+            ) as client,
+        ):
+            form = aiohttp.FormData()
+            form.add_field(
+                "data", data, filename="image.jpg", content_type="image/jpeg"
+            )
+            async with client.post(url, data=form, allow_redirects=False) as response:
+                if response.status != 200:
+                    raise ValueError("Upload not confirmed")
+                raw = bytearray()
+                while chunk := await response.content.read(65537 - len(raw)):
+                    raw.extend(chunk)
+                    if len(raw) > 65536:
+                        raise ValueError("Invalid upload response")
+                value = json.loads(raw)
+                photos = value.get("photos") if isinstance(value, dict) else None
+                if not isinstance(photos, dict) or len(photos) != 1:
+                    raise ValueError("Invalid upload response")
+                photo = next(iter(photos.values()))
+                token = photo.get("token") if isinstance(photo, dict) else None
+                if not isinstance(token, str) or not 1 <= len(token) <= 8192:
+                    raise ValueError("Invalid upload response")
+                return token
+    except Exception:
+        raise ValueError("MAX image upload failed") from None
+
+
+class MaxPublisher:
+    def __init__(self, bot, client, *, chat_id: int, upload_hosts: frozenset[str]):
+        self.bot = bot
+        self.client = client
+        self.chat_id = chat_id
+        self.upload_hosts = upload_hosts
+
+    async def send(self, attempt: PublicationAttempt) -> str:
+        image = await asyncio.to_thread(
+            read_preview,
+            self.client,
+            key=attempt.sanitized_key,
+            expected_sha256=attempt.sanitized_sha256,
+            expected_size=attempt.sanitized_size,
+        )
+        upload = await self.bot.get_upload_url(UploadType.IMAGE)
+        token = await upload_image(upload.url, image, allowed_hosts=self.upload_hosts)
+        attachment = AttachmentUpload(
+            type=UploadType.IMAGE, payload=AttachmentPayload(token=token)
+        )
+        # MAX may need time to process an uploaded attachment.
+        await asyncio.sleep(2)
+        result = await self.bot.send_message(
+            chat_id=self.chat_id, attachments=[attachment]
+        )
+        if result is None or result.message.body is None:
+            raise ValueError("MAX did not confirm the post")
+        return result.message.body.mid

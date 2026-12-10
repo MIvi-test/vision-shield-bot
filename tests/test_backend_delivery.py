@@ -1,4 +1,6 @@
+import asyncio
 import json
+import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
@@ -9,8 +11,10 @@ from backend import delivery
 from backend.database import InboxEvent, ReplyOutbox
 from backend.delivery import dispatch_one, notify, parse_notification, queue_name
 from backend.inbox import InboxStore
+from backend.rate_limit import LimitResult, SharedRateLimiter
 from max_emulator import LOCAL_TOKEN
 from maxapi import Bot
+from redis import Redis
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from test_backend_bot import emulator_url as emulator_url
@@ -120,19 +124,126 @@ async def test_notifier_rejects_numeric_id_without_requeue(monkeypatch):
         (SimpleNamespace(delivery_tag=7), None, b'{"event_id":1}'),
         StopConsumer(),
     ]
-    connection = Mock(is_open=False)
+    connection = SimpleNamespace(is_open=False, process_data_events=lambda: None)
     monkeypatch.setattr(delivery, "database_engine", lambda: engine)
-    monkeypatch.setattr(delivery, "create_mock_bot", lambda: bot)
+    monkeypatch.setattr(delivery, "create_bot", lambda: bot)
     monkeypatch.setattr(delivery, "InboxStore", lambda *args: Mock())
     monkeypatch.setattr(delivery, "connect", lambda queue: (connection, channel))
 
     with pytest.raises(StopConsumer):
-        await delivery.run("notifier")
+        await asyncio.wait_for(delivery.run("notifier"), timeout=3)
 
     channel.basic_reject.assert_called_once_with(7, requeue=False)
     channel.basic_ack.assert_not_called()
     bot.send_message.assert_not_awaited()
     assert channel.basic_get.call_count == 2
+
+
+@pytest.mark.anyio
+async def test_notifier_requeues_rate_limited_message(monkeypatch):
+    class StopConsumer(Exception):
+        pass
+
+    engine, bot, channel = Mock(), AsyncMock(), Mock()
+    bot.get_me.return_value = SimpleNamespace(user_id=1001)
+    event_id = uuid4()
+    channel.basic_get.side_effect = [
+        (
+            SimpleNamespace(delivery_tag=7),
+            None,
+            json.dumps({"event_id": str(event_id)}).encode(),
+        ),
+        StopConsumer(),
+    ]
+    connection = SimpleNamespace(is_open=False, process_data_events=lambda: None)
+    monkeypatch.setattr(delivery, "database_engine", lambda: engine)
+    monkeypatch.setattr(delivery, "create_bot", lambda: bot)
+    monkeypatch.setattr(delivery, "InboxStore", lambda *args: Mock())
+    monkeypatch.setattr(delivery, "connect", lambda queue: (connection, channel))
+    monkeypatch.setattr(delivery, "notify", AsyncMock(return_value=1))
+    with pytest.raises(StopConsumer):
+        await asyncio.wait_for(delivery.run("notifier"), timeout=3)
+    channel.basic_nack.assert_called_once_with(7, requeue=True)
+    channel.basic_ack.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_rate_limit_defers_without_claim_or_send():
+    bot, store, limiter = AsyncMock(), Mock(), Mock()
+    store.source_id, store.bot_id = "source", 1
+    store.pending_reply.return_value = SimpleNamespace(chat_id=42)
+    limiter.check.return_value = LimitResult(False, 123)
+    assert await notify(bot, store, uuid4(), limiter) == 123
+    store.claim_reply.assert_not_called()
+    bot.send_message.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_rate_limit_failure_does_not_claim_or_send():
+    bot, store, limiter = AsyncMock(), Mock(), Mock()
+    store.source_id, store.bot_id = "source", 1
+    store.pending_reply.return_value = SimpleNamespace(chat_id=42)
+    limiter.check.side_effect = ConnectionError()
+    with pytest.raises(ConnectionError):
+        await notify(bot, store, uuid4(), limiter)
+    store.claim_reply.assert_not_called()
+    bot.send_message.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_redelivery_does_not_consume_rate_limit():
+    bot, store, limiter = AsyncMock(), Mock(), Mock()
+    store.pending_reply.return_value = None
+    assert await notify(bot, store, uuid4(), limiter) == 0
+    limiter.check.assert_not_called()
+    bot.send_message.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_rate_limit_preserves_pending_until_retry(db_engine):
+    store, event_id = intake(db_engine)
+    bot, limiter = AsyncMock(), Mock()
+    limiter.check.side_effect = [LimitResult(False, 10), LimitResult(True, 0)]
+    assert await notify(bot, store, event_id, limiter) == 10
+    with Session(db_engine) as session:
+        event = session.get(InboxEvent, event_id)
+        assert event is not None and event.state == "pending"
+    assert await notify(bot, store, event_id, limiter) == 0
+    assert await notify(bot, store, event_id, limiter) == 0
+    assert limiter.check.call_count == 2
+    bot.send_message.assert_awaited_once()
+    with Session(db_engine) as session:
+        event = session.get(InboxEvent, event_id)
+        assert event is not None and event.state == "sent"
+
+
+@pytest.mark.anyio
+async def test_notifier_with_shared_redis_and_postgres(db_engine):
+    url = os.getenv("BACKEND_TEST_REDIS_URL")
+    if not url:
+        pytest.skip("Нужен изолированный BACKEND_TEST_REDIS_URL")
+    store, event_id = intake(db_engine)
+    store.source_id = "delivery-test"
+    client = Redis.from_url(url, socket_timeout=2, socket_connect_timeout=2)
+    limiter = SharedRateLimiter(client, limit=1, window_ms=1000)
+    bot = AsyncMock()
+    try:
+        assert limiter.check(
+            direction="outbound",
+            source_id=store.source_id,
+            bot_id=1001,
+            subject_id=2001,
+        ).allowed
+        assert await notify(bot, store, event_id, limiter) > 0
+        with Session(db_engine) as session:
+            event = session.get(InboxEvent, event_id)
+            assert event is not None and event.state == "pending"
+        bot.send_message.assert_not_awaited()
+        await asyncio.sleep(1.05)
+        assert await notify(bot, store, event_id, limiter) == 0
+        bot.send_message.assert_awaited_once()
+    finally:
+        client.close()
 
 
 def test_queue_is_stable_and_scoped():

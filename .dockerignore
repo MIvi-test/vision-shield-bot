@@ -7,6 +7,12 @@
 !apps/backend/**
 !apps/max-emulator/
 !apps/max-emulator/**
+!packages/
+!packages/contracts/
+!packages/contracts/events/
+!packages/contracts/events/**
+!packages/contracts/policies/
+!packages/contracts/policies/**
 **/__pycache__/
 **/*.pyc
 **/.env

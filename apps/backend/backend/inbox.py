@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from backend.database import InboxEvent, PollingCursor, ReplyOutbox
+from backend.rate_limit import SharedRateLimiter
 from backend.replies import choose_reply
 from backend.submissions import process_message
 
@@ -74,6 +75,8 @@ class InboxStore:
         bot_id: int,
         *,
         campaign_id: UUID | None = None,
+        initial_marker: int | None = 0,
+        inbound_limiter: SharedRateLimiter | None = None,
     ):
         if not source_id or len(source_id) > 128:
             raise ValueError("MAX_SOURCE_ID должен содержать от 1 до 128 символов")
@@ -81,12 +84,18 @@ class InboxStore:
         self.source_id = source_id
         self.bot_id = bot_id
         self.campaign_id = campaign_id
+        self.initial_marker = initial_marker
+        self.inbound_limiter = inbound_limiter
 
-    def marker(self) -> int:
+    def marker(self) -> int | None:
         with Session(self.engine) as session, session.begin():
             session.execute(
                 insert(PollingCursor)
-                .values(source_id=self.source_id, bot_id=self.bot_id, marker=0)
+                .values(
+                    source_id=self.source_id,
+                    bot_id=self.bot_id,
+                    marker=self.initial_marker,
+                )
                 .on_conflict_do_nothing()
             )
             return session.execute(
@@ -97,10 +106,14 @@ class InboxStore:
             ).scalar_one()
 
     def save_batch(
-        self, marker: int, next_marker: int, messages: list[ReceivedMessage]
+        self, marker: int | None, next_marker: int, messages: list[ReceivedMessage]
     ) -> None:
-        if next_marker < marker:
-            raise ValueError("Маркер не должен уменьшаться")
+        if (
+            not isinstance(next_marker, int)
+            or isinstance(next_marker, bool)
+            or next_marker < 0
+        ):
+            raise ValueError("Некорректный маркер MAX")
         with Session(self.engine) as session, session.begin():
             cursor = session.execute(
                 select(PollingCursor)
@@ -134,8 +147,29 @@ class InboxStore:
                     .on_conflict_do_nothing(constraint="uq_max_event")
                     .returning(InboxEvent.id)
                 ).scalar_one_or_none()
+                limited = False
                 if (
                     event_id is not None
+                    and message.reply_text is not None
+                    and message.sender_id is not None
+                    and self.inbound_limiter is not None
+                ):
+                    result = self.inbound_limiter.check(
+                        direction="inbound",
+                        source_id=self.source_id,
+                        bot_id=self.bot_id,
+                        subject_id=message.sender_id,
+                        operation_id=message.message_id,
+                    )
+                    limited = not result.allowed
+                    if limited:
+                        event = session.get(InboxEvent, event_id)
+                        if event is None:
+                            raise RuntimeError("Запись inbox не найдена после вставки")
+                        event.reply_text = "Слишком много сообщений. Попробуйте позже."
+                if (
+                    event_id is not None
+                    and not limited
                     and self.campaign_id is not None
                     and message.reply_text is not None
                     and message.media_count <= 1
@@ -148,6 +182,23 @@ class InboxStore:
                 if event_id is not None and message.reply_text is not None:
                     session.add(ReplyOutbox(event_id=event_id))
             cursor.marker = next_marker
+
+    def pending_reply(self, event_id: UUID) -> PendingReply | None:
+        """Inspect an eligible recipient without claiming the external send."""
+        with Session(self.engine) as session:
+            event = session.execute(
+                select(InboxEvent).where(
+                    InboxEvent.id == event_id,
+                    InboxEvent.source_id == self.source_id,
+                    InboxEvent.bot_id == self.bot_id,
+                    InboxEvent.state == "pending",
+                )
+            ).scalar_one_or_none()
+            if event is None:
+                return None
+            if event.chat_id is None or event.reply_text is None:
+                raise RuntimeError("Неполные данные ответа в inbox")
+            return PendingReply(event.id, event.chat_id, event.reply_text)
 
     def claim_reply(self, event_id: UUID | None = None) -> PendingReply | None:
         with Session(self.engine) as session, session.begin():

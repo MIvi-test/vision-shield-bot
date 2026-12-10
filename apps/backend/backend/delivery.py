@@ -15,9 +15,10 @@ import pika
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend.database import InboxEvent, ReplyOutbox, database_engine
+from backend.database import InboxEvent, MediaOutbox, ReplyOutbox, database_engine
 from backend.inbox import InboxStore
-from backend.polling import create_mock_bot
+from backend.polling import create_bot, source_id
+from backend.rate_limit import SharedRateLimiter, configured_outbound_limiter
 
 
 def queue_name(source: str, bot_id: int) -> str:
@@ -74,6 +75,55 @@ def dispatch_one(engine, channel, store: InboxStore) -> bool:
         return True
 
 
+def dispatch_media_one(engine, channel) -> bool:
+    """Publish the same outbox event on retry; caller enables publisher confirms."""
+    with Session(engine) as session, session.begin():
+        row = session.execute(
+            select(MediaOutbox)
+            .where(MediaOutbox.published_at.is_(None))
+            .order_by(MediaOutbox.id)
+            .with_for_update(skip_locked=True)
+            .limit(1)
+        ).scalar_one_or_none()
+        if row is None:
+            return False
+        channel.basic_publish(
+            exchange="vision.tasks",
+            routing_key="media.task",
+            body=json.dumps(row.event).encode("utf-8"),
+            properties=pika.BasicProperties(
+                content_type="application/json",
+                delivery_mode=2,
+                message_id=str(row.event_id),
+            ),
+            mandatory=True,
+        )
+        row.published_at = datetime.now(UTC)
+        return True
+
+
+def run_media_dispatcher() -> None:
+    engine = database_engine()
+    connection = None
+    logging.getLogger("pika").setLevel(logging.CRITICAL)
+    try:
+        params = pika.URLParameters(os.environ["BACKEND_MEDIA_DISPATCH_AMQP_URL"])
+        params.heartbeat = 60
+        params.socket_timeout = 10
+        params.blocked_connection_timeout = 10
+        connection = pika.BlockingConnection(params)
+        channel = connection.channel()
+        # The dispatcher role has no queue-declare permissions in vhost pipeline.
+        channel.confirm_delivery()
+        while True:
+            connection.process_data_events(time_limit=0.5)
+            dispatch_media_one(engine, channel)
+    finally:
+        if connection is not None and connection.is_open:
+            connection.close()
+        engine.dispose()
+
+
 def parse_notification(body: bytes) -> UUID:
     if len(body) > 128:
         raise ValueError("Invalid notification")
@@ -87,12 +137,27 @@ def parse_notification(body: bytes) -> UUID:
     return UUID(value["event_id"])
 
 
-async def notify(bot, store: InboxStore, event_id: UUID) -> None:
+async def notify(
+    bot, store: InboxStore, event_id: UUID, limiter: SharedRateLimiter | None = None
+) -> int:
+    if limiter is not None:
+        pending = await asyncio.to_thread(store.pending_reply, event_id)
+        if pending is None:
+            return 0
+        result = await asyncio.to_thread(
+            limiter.check,
+            direction="outbound",
+            source_id=store.source_id,
+            bot_id=store.bot_id,
+            subject_id=pending.chat_id,
+        )
+        if not result.allowed:
+            return result.retry_after_ms
     # pending -> sending commits BEFORE the external request. Redelivery of
     # sending/unknown/sent is acknowledged without repeating the request.
     reply = store.claim_reply(event_id)
     if reply is None:
-        return
+        return 0
     try:
         result = await bot.send_message(chat_id=reply.chat_id, text=reply.text)
         if result is None:
@@ -100,13 +165,15 @@ async def notify(bot, store: InboxStore, event_id: UUID) -> None:
     except Exception as exc:
         store.finish_reply(event_id, "unknown")
         print(f"Notification uncertain: {type(exc).__name__}", flush=True)
-        return
+        return 0
     store.finish_reply(event_id, "sent")
+    return 0
 
 
 async def run(role: str) -> None:
+    limiter = configured_outbound_limiter() if role == "notifier" else None
     engine = database_engine()
-    bot = create_mock_bot()
+    bot = create_bot()
     connection = None
     # Pika connections/channels are confined to ONE thread. The asyncio loop
     # stays running so the MAX client's timers and sockets are serviced.
@@ -119,9 +186,7 @@ async def run(role: str) -> None:
 
         try:
             identity = await bot.get_me()
-            store = InboxStore(
-                engine, os.getenv("MAX_SOURCE_ID", "mock-local"), identity.user_id
-            )
+            store = InboxStore(engine, source_id(), identity.user_id)
             queue = queue_name(store.source_id, store.bot_id)
             connection, channel = await call(connect, queue)
             print(f"{role} ready", flush=True)
@@ -145,7 +210,13 @@ async def run(role: str) -> None:
                         )
                         print("Invalid notification rejected", flush=True)
                         continue
-                    await notify(bot, store, event_id)
+                    delay_ms = await notify(bot, store, event_id, limiter)
+                    if delay_ms:
+                        await asyncio.sleep(min(delay_ms / 1000, 1))
+                        await call(
+                            channel.basic_nack, method.delivery_tag, requeue=True
+                        )
+                        continue
                     await call(channel.basic_ack, method.delivery_tag)
         finally:
             await bot.close_session()

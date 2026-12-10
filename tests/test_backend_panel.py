@@ -8,14 +8,21 @@ from uuid import uuid4
 
 import pytest
 from backend import create_app
-from backend.database import PanelAccount, PanelSession, Submission
+from backend.database import (
+    PanelAccount,
+    PanelSession,
+    PublicationOperation,
+    Submission,
+)
 from backend.inbox import InboxStore
 from backend.passwords import password_hash, token_hash
+from backend.publication import claim_publication, finish_publication
 from backend.submissions import register_campaign
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 from test_backend_inbox import db_engine as db_engine
+from test_backend_moderation import prepare_review
 from test_backend_submissions import receive
 
 
@@ -58,6 +65,82 @@ def login(panel, **headers):
         json={"username": "mod", "password": password},
         headers={"Origin": "http://testserver"} | headers,
     )
+
+
+def test_decision_api_requires_origin_csrf_and_current_version(panel):
+    client, _, engine = panel
+    with Session(engine) as session, session.begin():
+        campaign_id = register_campaign(session, "panel-decisions", "v1", "Test rules")
+    submission_id, _, version = prepare_review(engine, campaign_id)
+    path = f"/api/submissions/{submission_id}/decision"
+    payload = {"version": version, "decision": "approve"}
+    assert client.post(path, json=payload).status_code == 401
+    csrf = login(panel).json()["csrf_token"]
+    assert (
+        client.post(path, json=payload, headers={"X-CSRF-Token": csrf}).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            path,
+            json=payload,
+            headers={"Origin": "http://testserver", "X-CSRF-Token": "wrong"},
+        ).status_code
+        == 403
+    )
+    headers = {"Origin": "http://testserver", "X-CSRF-Token": csrf}
+    response = client.post(path, json=payload, headers=headers)
+    assert response.status_code == 200
+    assert response.json() == {"status": "approved", "version": version + 1}
+    assert client.get(f"/api/submissions/{submission_id}").json()[
+        "decision_notification"
+    ] == {"status": "pending"}
+    with Session(engine) as session:
+        publication_id = session.scalars(select(PublicationOperation.id)).one()
+    assert claim_publication(engine, publication_id) is not None
+    finish_publication(engine, publication_id, message_id=None)
+    assert client.get(f"/api/submissions/{submission_id}").json()["publication"] == {
+        "status": "publication_unknown",
+        "message_id": None,
+    }
+    history = client.get(f"/api/submissions/{submission_id}").json()["history"]
+    assert [item["reason_code"] for item in history[-2:]] == [
+        "PUBLICATION_STARTED",
+        "PUBLICATION_UNKNOWN",
+    ]
+    stale = client.post(path, json=payload, headers=headers)
+    assert stale.status_code == 409 and stale.json()["code"] == "conflict"
+
+
+def test_decision_api_rejects_bad_payload_and_non_moderator(panel):
+    client, _, engine = panel
+    with Session(engine) as session, session.begin():
+        campaign_id = register_campaign(session, "panel-rejection", "v1", "Test rules")
+    submission_id, _, version = prepare_review(engine, campaign_id)
+    csrf = login(panel).json()["csrf_token"]
+    headers = {"Origin": "http://testserver", "X-CSRF-Token": csrf}
+    path = f"/api/submissions/{submission_id}/decision"
+    assert (
+        client.post(
+            path, json={"version": version, "decision": "reject"}, headers=headers
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            path, json={"version": True, "decision": "approve"}, headers=headers
+        ).status_code
+        == 422
+    )
+    with Session(engine) as session, session.begin():
+        account = session.scalars(
+            select(PanelAccount).where(PanelAccount.username == "mod")
+        ).one()
+        account.role = "organizer"
+    response = client.post(
+        path, json={"version": version, "decision": "approve"}, headers=headers
+    )
+    assert response.status_code == 403
 
 
 def test_sessions_cookie_logout_and_no_sliding_expiry(panel):
