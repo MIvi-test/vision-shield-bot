@@ -4,24 +4,24 @@ import os
 from contextlib import asynccontextmanager
 from threading import Lock
 
-from fastapi import FastAPI, Request
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel
-from sqlalchemy.orm import Session
-from starlette.exceptions import HTTPException
-
-from backend.database import database_engine
-from backend.panel import MESSAGES, router
-
-
-class HealthResponse(BaseModel):
-    status: str
-
 
 def create_app(
     *, engine=None, allowed_origins=None, secure_cookie=None, preview_client=None
-) -> FastAPI:
+):
+    # CLI workers import the package too; load the HTTP stack only for the API.
+    from fastapi import FastAPI, Request
+    from fastapi.exceptions import RequestValidationError
+    from fastapi.responses import JSONResponse
+    from pydantic import BaseModel
+    from sqlalchemy.orm import Session
+    from starlette.exceptions import HTTPException
+
+    from backend.database import database_engine
+    from backend.panel import MESSAGES, router
+
+    class HealthResponse(BaseModel):
+        status: str
+
     if (
         preview_client is None
         and os.getenv("BACKEND_PREVIEW_ENABLED", "false") == "true"
