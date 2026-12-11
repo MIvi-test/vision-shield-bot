@@ -31,7 +31,10 @@ target-version = "py314"
 line-length = 88
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "I"]
+select = ["E4", "E7", "E9", "F", "I", "UP035"]
+
+[tool.ruff.per-file-target-version]
+"infra/security/skills/*.py" = "py312"
 
 [tool.ty.src]
 exclude = ["apps/cv-worker/research"]
