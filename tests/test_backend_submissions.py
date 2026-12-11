@@ -20,7 +20,13 @@ from backend.database import (
 from backend.durable_polling import DurablePollingBot
 from backend.inbox import InboxStore, ReceivedMessage, normalize_message
 from backend.submissions import register_campaign
-from max_emulator import LOCAL_TOKEN
+from emulator_support import (
+    BOT_TOKEN,
+    MANAGEMENT_HEADERS,
+    add_user,
+    send_events,
+    upload_fixture,
+)
 from maxapi import Bot
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import DataError
@@ -323,23 +329,24 @@ def test_rules_version_is_immutable(db_engine, campaign_id):
 async def test_sdk_photo_agreement_flow_without_fetch(
     db_engine, campaign_id, emulator_url
 ):
-    bot = Bot(token=LOCAL_TOKEN, auto_requests=False)
+    bot = Bot(token=BOT_TOKEN, auto_requests=False)
     bot.set_api_url(emulator_url)
     adapter = DurablePollingBot(bot, store_for(db_engine, campaign_id))
     try:
         async with httpx.AsyncClient(
-            base_url=emulator_url, headers={"Authorization": LOCAL_TOKEN}
+            base_url=emulator_url, headers=MANAGEMENT_HEADERS
         ) as client:
-            response = await client.post(
-                "/__test__/messages", json={"user_id": 2001, "photo": True}
+            await add_user(client)
+            file_id = await upload_fixture(client)
+            await send_events(
+                client, {"type": "message_created", "user_id": 2001, "file_id": file_id}
             )
-            response.raise_for_status()
             await adapter.poll_once(timeout=0)
             assert count(db_engine, Submission) == 1
-            response = await client.post(
-                "/__test__/messages", json={"user_id": 2001, "text": "/agree v1"}
+            await send_events(
+                client,
+                {"type": "message_created", "user_id": 2001, "text": "/agree v1"},
             )
-            response.raise_for_status()
             await adapter.poll_once(timeout=0)
             await adapter.poll_once(timeout=0)
             with Session(db_engine) as session:

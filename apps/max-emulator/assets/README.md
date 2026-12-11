@@ -11,6 +11,5 @@ terracotta pot on a light wooden table, soft daylight from a window, simple
 neutral background, realistic leaf and soil texture, entire pot and plant
 visible, square composition. No people, text, logos or watermark.
 
-Каждое входящее тестовое фото пока ссылается на этот файл. Он отдаётся локальным
-эмулятором по `/media/seedling.png` без авторизации. Разные `photo_id` и `token`
-обозначают отдельные сообщения с одинаковым содержимым файла.
+Файл используется как аватар синтетического бота (`GET /avatar.png`).
+Тесты регистрируют его байты в каталоге для сценариев с входящим вложением.
