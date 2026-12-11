@@ -65,6 +65,14 @@ History contains Russian and English summaries, including `docs: add architectur
 
 In PR descriptions and responses about repository work, reference the task and explain what changed, how the solution works, and how the affected component or workflow evolved. Include relevant limits and trade-offs. Omit lists of passing tests and checks. Record verification evidence in CI or task result documents.
 
+For AI-assisted work, add one short record to the PR description. Reuse
+the PR's task or issue reference if present, or add it to the record.
+Include the model, skills used when known, the outcome, and any material
+errors or human interventions. Record token usage when statistics are available.
+Keep Git history, CI results, and MAX emulator scenarios in their existing
+locations. Keep full conversations and sensitive data out of PRs and repository artifacts.
+See the AI development section in [CONTRIBUTING.md](CONTRIBUTING.md).
+
 Use the PR template. Select a reviewer manually and obtain one teammate approval; administrators can bypass protection. CODEOWNERS covers the skill audit paths. Broader ownership is deferred. Gitleaks scans every push (all branches/tags) and PR. Python checks and Frontend build run on push and PR; Dependency audit (uv and npm) and CodeQL (Python, GitHub Actions, and JavaScript/TypeScript) run on PR, main/develop pushes, weekly, and manually. Actions are pinned to full commit SHAs. Required checks and CodeQL alert merge protection for main/develop need separate GitHub configuration and verification (S1-19). Preserve completed S1-01, S1-02, S1-04, and S1-05 with Dev1's authorship. Real frontend build and Backend/emulator integration are separate acceptance tasks (S1-11 and S1-16), not reasons to reopen delivered work.
 
 ## Security & Architecture Boundaries
