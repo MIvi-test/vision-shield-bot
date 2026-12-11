@@ -8,12 +8,14 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID, uuid4, uuid5
 
 import pika
+from pika.adapters.blocking_connection import BlockingChannel
 from pika.exceptions import ChannelClosedByBroker, UnroutableError
 from smoke_compose import ROOT, ComposeSmoke
 
@@ -214,9 +216,11 @@ def connection_losses(port, dispatcher, worker, password):
     print("Connection losses: each stage advanced, then cv.exhausted", flush=True)
 
 
-def expect_denied(action):
+def expect_denied(
+    action: Callable[[BlockingChannel], object], channel: BlockingChannel
+) -> None:
     try:
-        action()
+        action(channel)
     except ChannelClosedByBroker as exc:
         assert exc.reply_code == 403, exc.reply_code
     else:
@@ -242,7 +246,7 @@ def routing_permissions(dispatcher, worker, admin):
     ):
         with worker() as channel:
             channel.confirm_delivery()
-            expect_denied(lambda: action(channel))
+            expect_denied(action, channel)
     with worker() as source, admin() as reader:
         source.confirm_delivery()
         publish(source, "vision.dead", "media.dead", b"synthetic DLQ diagnostic")
