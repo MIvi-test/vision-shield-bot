@@ -27,6 +27,7 @@ MAX_FILE_BYTES = 128 * 1024
 MAX_FILES = 32
 MAX_SKILLS = 32
 MAX_REPORT_BYTES = 4 * 1024 * 1024
+INSTRUCTION_NAMES = {"AGENTS.md", "AGENTS.override.md"}
 
 
 class AuditError(ValueError):
@@ -146,20 +147,27 @@ def stage_package(
             hashlib.sha256(data).hexdigest() == expected[relative],
             f"SHA-256 mismatch: {source.name}/{relative}",
         )
-        content = data.decode("utf-8")
-        require(
-            "<!--" not in content
-            and all(
-                char in "\t\r\n" or unicodedata.category(char) not in {"Cc", "Cf"}
-                for char in content
-            ),
-            f"Hidden markup or control characters in {source.name}/{relative}",
-        )
+        check_text(data, f"{source.name}/{relative}")
         target = destination / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
         actual.add(relative)
     require(actual == expected.keys(), f"Missing locked files for {source.name}")
+
+
+def check_text(data: bytes, label: str) -> None:
+    try:
+        content = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise AuditError(f"Invalid UTF-8 in {label}") from exc
+    require(
+        "<!--" not in content
+        and all(
+            char in "\t\r\n" or unicodedata.category(char) not in {"Cc", "Cf"}
+            for char in content
+        ),
+        f"Hidden markup or control characters in {label}",
+    )
 
 
 def check_completeness(
@@ -168,9 +176,17 @@ def check_completeness(
     files: dict[str, str],
     scanner_version: str,
     variant: str,
+    file_input: Path | None,
 ) -> None:
     metadata = report["metadata"]
-    require(report["skill"]["name"] == name, "Scan name does not match package")
+    if file_input is None:
+        require(report["skill"]["name"] == name, "Scan name does not match package")
+    else:
+        origin = report["skill"]["origin"]
+        require(
+            origin["type"] == "file" and origin["source"] == str(file_input),
+            "Scan origin does not match the instruction file",
+        )
     require(
         metadata["skillspector_version"] == scanner_version
         and metadata["llm_requested"] is False
@@ -346,17 +362,49 @@ def run_audit(args: argparse.Namespace, result: dict[str, Any]) -> None:
             "Repository skill directories differ from the lock",
         )
     result["expected_skills"] = len(packages)
+    targets: list[tuple[str, Path, dict[str, str] | None]] = [
+        (name, args.skills_dir / name, files)
+        for name, files in sorted(packages.items())
+    ]
+    if instruction_root := args.instructions_dir:
+        require(
+            instruction_root.is_dir() and not instruction_root.is_symlink(),
+            "Invalid instruction snapshot directory",
+        )
+        targets.extend(
+            (path.relative_to(instruction_root).as_posix(), path, None)
+            for path in sorted(instruction_root.rglob("AGENTS*.md"))
+            if path.name in INSTRUCTION_NAMES
+        )
+    result["expected_instructions"] = len(targets) - len(packages)
     with tempfile.TemporaryDirectory(prefix="skill-audit-") as directory:
         work = Path(directory)
-        for name, files in sorted(packages.items()):
+        for name, source, files in targets:
             entry: dict[str, Any] = {"name": name, "complete": False, "findings": []}
-            result["skills"].append(entry)
+            collection = "instructions" if files is None else "skills"
+            result[collection].append(entry)
             try:
-                package = work / name
-                stage_package(args.skills_dir / name, package, files, args.variant)
-                report = scan(args.scanner, package, work, entry)
+                file_input = None
+                if files is None:
+                    data = read_regular(source, MAX_FILE_BYTES)
+                    check_text(data, name)
+                    digest = hashlib.sha256(data).hexdigest()
+                    entry["sha256"] = digest
+                    files = {source.name: digest}
+                    target = work / source.name
+                    target.write_bytes(data)
+                    file_input = target
+                else:
+                    target = work / name
+                    stage_package(source, target, files, args.variant)
+                report = scan(args.scanner, target, work, entry)
                 check_completeness(
-                    report, name, files, policy["scanner_version"], args.variant
+                    report,
+                    name,
+                    files,
+                    policy["scanner_version"],
+                    args.variant,
+                    file_input,
                 )
                 entry["complete"] = True
                 entry["findings"] = check_findings(report, name, files, policy)
@@ -378,7 +426,10 @@ def run_audit(args: argparse.Namespace, result: dict[str, Any]) -> None:
                 entry["error"] = (
                     f"Unknown or invalid scanner report ({type(exc).__name__})"
                 )
-    result["passed"] = all(entry.get("passed", False) for entry in result["skills"])
+    result["passed"] = all(
+        entry.get("passed", False)
+        for entry in result["skills"] + result["instructions"]
+    )
 
 
 def write_reports(destination: Path, result: dict[str, Any]) -> None:
@@ -387,14 +438,25 @@ def write_reports(destination: Path, result: dict[str, Any]) -> None:
         json.dumps(result, indent=2, ensure_ascii=True) + "\n", encoding="utf-8"
     )
     skills = result["skills"]
+    instructions = result["instructions"]
     complete = sum(entry["complete"] for entry in skills)
-    counts = Counter(item["severity"] for entry in skills for item in entry["findings"])
+    complete_instructions = sum(entry["complete"] for entry in instructions)
+    counts = Counter(
+        item["severity"]
+        for entry in skills + instructions
+        for item in entry["findings"]
+    )
     lines = [
         "# Skill Security Audit",
         "",
         f"Status **{'passed' if result['passed'] else 'blocked'}**",
         f"Scanner NVIDIA SkillSpector **{result.get('scanner_version', 'unknown')}**",
-        f"Complete scans **{complete}/{result.get('expected_skills', 0)}**",
+        f"Mode **{result['audit_mode']}**",
+        f"Candidate SHA `{result.get('candidate_sha') or 'local input'}`",
+        f"Auditor SHA `{result.get('auditor_sha') or 'local input'}`",
+        f"Complete skill scans **{complete}/{result.get('expected_skills', 0)}**",
+        f"Complete instruction scans "
+        f"**{complete_instructions}/{result.get('expected_instructions', 0)}**",
         "",
         "| Critical | High | Medium | Low |",
         "| ---: | ---: | ---: | ---: |",
@@ -403,8 +465,8 @@ def write_reports(destination: Path, result: dict[str, Any]) -> None:
     ]
     if result.get("error"):
         lines.append(format_error(result["error"]))
-    for skill in skills:
-        lines.extend(["", f"## {skill['name']}", ""])
+    for skill in skills + instructions:
+        lines.extend(["", f"## <code>{html.escape(skill['name'])}</code>", ""])
         if skill.get("error"):
             lines.append(format_error(skill["error"]))
         lines.extend(
@@ -422,7 +484,7 @@ def write_reports(destination: Path, result: dict[str, Any]) -> None:
         result["scope"] == "repository"
         and result["variant"] == "adapted"
         and skills
-        and all(skill.get("findings_valid") for skill in skills)
+        and all(entry.get("findings_valid") for entry in skills + instructions)
     ):
         sarif.write_text(
             json.dumps(sarif_report(result), indent=2) + "\n", encoding="utf-8"
@@ -438,7 +500,10 @@ def sarif_report(result: dict[str, Any]) -> dict[str, Any]:
     scores = {"LOW": "2.0", "MEDIUM": "5.0", "HIGH": "8.0", "CRITICAL": "9.5"}
     rules = {}
     findings = []
-    for skill in result["skills"]:
+    targets = [
+        (f".agents/skills/{skill['name']}", skill) for skill in result["skills"]
+    ] + [(None, entry) for entry in result["instructions"]]
+    for prefix, skill in targets:
         for item in skill["findings"]:
             if item["decision"] == "reviewed false positive":
                 continue
@@ -450,7 +515,7 @@ def sarif_report(result: dict[str, Any]) -> dict[str, Any]:
             }
             location = {
                 "artifactLocation": {
-                    "uri": f".agents/skills/{skill['name']}/{item['file']}"
+                    "uri": f"{prefix}/{item['file']}" if prefix else skill["name"]
                 },
                 "region": {"startLine": item["line"]},
             }
@@ -484,13 +549,40 @@ def main() -> int:
     )
     parser.add_argument("--variant", choices=("original", "adapted"), default="adapted")
     parser.add_argument("--scanner", default="/usr/local/bin/skillspector")
+    parser.add_argument("--instructions-dir", type=Path)
+    parser.add_argument(
+        "--audit-mode",
+        choices=("local", "trusted-base", "candidate-branch"),
+        default="local",
+    )
+    parser.add_argument("--candidate-sha")
+    parser.add_argument("--auditor-sha")
     args = parser.parse_args()
+    if args.audit_mode != "local":
+        if (
+            not all(
+                value and REVISION.fullmatch(value)
+                for value in (args.candidate_sha, args.auditor_sha)
+            )
+            or args.instructions_dir is None
+        ):
+            parser.error("CI audits require both full SHAs and an instruction snapshot")
+    elif args.candidate_sha or args.auditor_sha:
+        parser.error("Use a CI audit mode to supply commit SHAs")
+    if args.instructions_dir is not None and (
+        args.scope != "repository" or args.variant != "adapted"
+    ):
+        parser.error("Instructions are checked alongside adapted repository skills")
     result: dict[str, Any] = {
         "schema": 1,
         "scope": args.scope,
         "variant": args.variant,
+        "audit_mode": args.audit_mode,
+        "candidate_sha": args.candidate_sha,
+        "auditor_sha": args.auditor_sha,
         "passed": False,
         "skills": [],
+        "instructions": [],
     }
     try:
         run_audit(args, result)

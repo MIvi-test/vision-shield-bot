@@ -9,63 +9,146 @@ on:
       - '**/AGENTS.override.md'
       - 'infra/security/skills/**'
       - '.github/workflows/skills-security.yml'
+      - '.github/workflows/skills-security-pr.yml'
       - '.github/CODEOWNERS'
       - 'tests/test_skills_audit.py'
-  # The target workflow handles the PR as data. It never checks out its head.
-  pull_request_target:
-    branches: [develop, main]
-    types: [opened, synchronize, reopened, ready_for_review, edited]
-    paths:
-      - '**/.agents/**'
-      - '**/.agents'
-      - '**/AGENTS.md'
-      - '**/AGENTS.override.md'
-      - 'infra/security/skills/**'
-      - '.github/workflows/skills-security.yml'
-      - '.github/CODEOWNERS'
-      - 'tests/test_skills_audit.py'
+  # Only GitHub's run metadata crosses from the PR trigger.
+  workflow_run:
+    workflows: [Skill Security PR trigger]
+    types: [requested]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 concurrency:
-  group: skills-audit-${{ github.event.pull_request.number || github.ref }}
+  group: skills-audit-${{ github.event.workflow_run.id || github.ref }}
   cancel-in-progress: true
 
 jobs:
   audit:
-    name: Audit repository skills
+    name: Audit repository skills (${{ github.event_name == 'workflow_run' && 'trusted-base' || 'candidate-branch' }})
+    if: >-
+      ${{ github.event_name != 'workflow_run' ||
+          (github.event.workflow_run.event == 'pull_request' &&
+          github.event.workflow_run.path == '.github/workflows/skills-security-pr.yml') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      AUDIT_MODE: ${{ github.event_name == 'workflow_run' && 'trusted-base' || 'candidate-branch' }}
+      CANDIDATE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      AUDITOR_SHA: ${{ github.sha }}
     outputs:
       sarif: ${{ steps.sarif.outputs.ready }}
+      scopes: ${{ steps.scope.outputs.scopes }}
+      pull-requests: ${{ steps.pull-requests.outputs.targets }}
     steps:
       - name: Initialize reports
         run: |
           mkdir -p "$RUNNER_TEMP/skill-reports"
-          printf '%s\n' '{"schema":1,"passed":false,"skills":[],"error":"Audit setup did not complete"}' > "$RUNNER_TEMP/skill-reports/report.json"
-          printf '%s\n' '# Skill Security Audit' '' 'Status **blocked**' 'Complete scans **0**' 'Audit setup did not complete.' > "$RUNNER_TEMP/skill-reports/report.md"
+          jq -n --arg mode "$AUDIT_MODE" --arg candidate "$CANDIDATE_SHA" --arg auditor "$AUDITOR_SHA" \
+            '{schema:1, audit_mode:$mode, candidate_sha:$candidate, auditor_sha:$auditor,
+              passed:false, skills:[], instructions:[], error:"Audit setup did not complete"}' \
+            > "$RUNNER_TEMP/skill-reports/report.json"
+          {
+            printf '# Skill Security Audit\n\nMode **%s**\n' "$AUDIT_MODE"
+            printf 'Candidate SHA `%s`\nAuditor SHA `%s`\n' "$CANDIDATE_SHA" "$AUDITOR_SHA"
+            printf '%s\n' 'Status **blocked**' 'Audit setup did not complete.'
+          } > "$RUNNER_TEMP/skill-reports/report.md"
 
-      - name: Checkout trusted auditor
+      - name: Resolve open PRs for the exact candidate commit
+        id: pull-requests
+        if: ${{ github.event_name == 'workflow_run' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_REPO_ID: ${{ github.event.workflow_run.head_repository.id }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_REPO_ID" =~ ^[0-9]+$ ]]
+          [[ -n "$HEAD_OWNER" && -n "$HEAD_BRANCH" ]]
+          targets="$(gh api --paginate --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+            -f state=open -f "head=$HEAD_OWNER:$HEAD_BRANCH" -F per_page=100 | \
+            jq -cs --arg candidate "$CANDIDATE_SHA" --arg repo "$HEAD_REPO_ID" '
+              [.[][] | select(.head.sha == $candidate and (.head.repo.id | tostring) == $repo)
+               | .base | select(.ref == "develop" or .ref == "main") | {ref, sha}]
+              | unique_by(.ref)')"
+          printf 'targets=%s\n' "$targets" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout audit revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ env.AUDITOR_SHA }}
           persist-credentials: false
 
-      - name: Materialize candidate skill blobs only
+      - name: Determine audit scope and stage candidate blobs
+        id: scope
         env:
-          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          TARGETS: ${{ steps.pull-requests.outputs.targets }}
         run: |
-          if [[ "$CANDIDATE_SHA" != "$GITHUB_SHA" ]]; then
-            git -c credential.helper= fetch --no-tags --depth=1 origin "$CANDIDATE_SHA"
+          decision=scan
+          if [[ "$AUDIT_MODE" == trusted-base ]]; then
+            decision=skip
+            scopes='{}'
+            if [[ "$TARGETS" != '[]' ]]; then
+              mapfile -t bases < <(jq -r '.[].sha' <<< "$TARGETS")
+              fetch_args=(--no-tags)
+              if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+                fetch_args+=(--unshallow)
+              fi
+              git -c credential.helper= fetch "${fetch_args[@]}" origin "$CANDIDATE_SHA" "${bases[@]}"
+              while read -r target sha; do
+                scope="$(python3 -I infra/security/skills/snapshot.py \
+                  "$CANDIDATE_SHA" "$RUNNER_TEMP/skill-candidate" --compare "$sha" --scope-only)"
+                case "$scope" in
+                  scan) decision=scan ;;
+                  skip) ;;
+                  *) exit 1 ;;
+                esac
+                scopes="$(jq -c --arg target "$target" --arg scope "$scope" \
+                  '.[$target] = $scope' <<< "$scopes")"
+              done < <(jq -r '.[] | [.ref, .sha] | @tsv' <<< "$TARGETS")
+            fi
+            printf 'scopes=%s\n' "$scopes" >> "$GITHUB_OUTPUT"
           fi
-          python3 -I infra/security/skills/snapshot.py "$CANDIDATE_SHA" "$RUNNER_TEMP/skill-candidate"
+          if [[ "$decision" == scan ]]; then
+            python3 -I infra/security/skills/snapshot.py "$CANDIDATE_SHA" "$RUNNER_TEMP/skill-candidate"
+          fi
+          printf 'decision=%s\n' "$decision" >> "$GITHUB_OUTPUT"
 
-      - name: Build the trusted scanner
+      - name: Record a successful skip
+        if: ${{ steps.scope.outputs.decision == 'skip' }}
+        env:
+          TARGETS: ${{ steps.pull-requests.outputs.targets }}
+        run: |
+          reports="$RUNNER_TEMP/skill-reports"
+          reason='No changes in the skills or instruction audit scope'
+          if [[ "$TARGETS" == '[]' ]]; then
+            reason='No open target PR still uses this candidate commit'
+          fi
+          jq --arg reason "$reason" \
+            'del(.error) | . + {passed:true, skipped:true, reason:$reason}' \
+            "$reports/report.json" > "$reports/skip.json"
+          mv "$reports/skip.json" "$reports/report.json"
+          {
+            head -n 5 "$reports/report.md"
+            printf '\nStatus **skipped**\n%s\n' "$reason"
+          } > "$reports/skip.md"
+          mv "$reports/skip.md" "$reports/report.md"
+
+      - name: Build the scanner
+        if: ${{ steps.scope.outputs.decision == 'scan' }}
         run: docker build --platform linux/amd64 --tag vision-skills-audit infra/security/skills
 
       - name: Audit candidate data offline
+        if: ${{ steps.scope.outputs.decision == 'scan' }}
         run: |
           docker run --rm --network none --read-only --cap-drop ALL \
             --security-opt no-new-privileges --pids-limit 64 --memory 1g \
@@ -73,11 +156,25 @@ jobs:
             --mount "type=bind,src=$RUNNER_TEMP/skill-candidate,dst=/candidate,readonly" \
             --mount "type=bind,src=$RUNNER_TEMP/skill-reports,dst=/reports" \
             vision-skills-audit --skills-dir /candidate/.agents/skills \
-            --lock /candidate/infra/security/skills/skills.lock.json --output /reports
+            --lock /candidate/infra/security/skills/skills.lock.json \
+            --instructions-dir /candidate --output /reports \
+            --audit-mode "$AUDIT_MODE" --candidate-sha "$CANDIDATE_SHA" \
+            --auditor-sha "$AUDITOR_SHA"
 
       - name: Publish audit summary
         if: ${{ always() }}
-        run: cat "$RUNNER_TEMP/skill-reports/report.md" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          TARGETS: ${{ steps.pull-requests.outputs.targets || '[]' }}
+          SCOPES: ${{ steps.scope.outputs.scopes || '{}' }}
+        run: |
+          reports="$RUNNER_TEMP/skill-reports"
+          if [[ "$AUDIT_MODE" == trusted-base ]]; then
+            jq --argjson targets "$TARGETS" --argjson scopes "$SCOPES" \
+              '. + {comparison_targets:$targets, scope_decisions:$scopes}' \
+              "$reports/report.json" > "$reports/scopes.json"
+            mv "$reports/scopes.json" "$reports/report.json"
+          fi
+          cat "$reports/report.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check for complete SARIF
         id: sarif
@@ -91,10 +188,57 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: skill-security-audit-${{ github.run_id }}-${{ github.run_attempt }}
+          name: skill-security-audit-${{ env.AUDIT_MODE }}-${{ env.CANDIDATE_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/skill-reports/
           if-no-files-found: error
           retention-days: 14
+
+  pr-result:
+    name: Skill security PR result
+    needs: audit
+    if: >-
+      ${{ always() && github.event_name == 'workflow_run' &&
+          github.event.workflow_run.event == 'pull_request' &&
+          github.event.workflow_run.path == '.github/workflows/skills-security-pr.yml' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Publish the trusted result on the candidate commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUDIT_RESULT: ${{ needs.audit.result }}
+          TARGETS: ${{ needs.audit.outputs.pull-requests }}
+          SCOPES: ${{ needs.audit.outputs.scopes || '{}' }}
+          CANDIDATE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ -n "$TARGETS" ]]
+          printf 'Candidate SHA `%s`\nAuditor SHA `%s`\n' \
+            "$CANDIDATE_SHA" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$TARGETS" == '[]' ]]; then
+            printf '\n%s\n' 'No open target PR still uses this candidate commit.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          failed=0
+          while read -r base; do
+            case "$base" in develop|main) ;; *) exit 1 ;; esac
+            state=failure
+            reason='Trusted audit failed or did not complete'
+            scope="$(jq -r --arg base "$base" '.[$base]' <<< "$SCOPES")"
+            case "$scope/$AUDIT_RESULT" in
+              scan/success) state=success; reason='Trusted audit passed' ;;
+              skip/*) state=success; reason='Skipped: no changes in the skills or instruction audit scope' ;;
+            esac
+            printf '\n**%s** %s\n' "$base" "$reason" >> "$GITHUB_STEP_SUMMARY"
+            gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$CANDIDATE_SHA" \
+              -f "context=Skill Security Audit / Result ($base)" \
+              -f "state=$state" -f "description=$reason" \
+              -f "target_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+              --silent
+            if [[ "$state" == failure ]]; then failed=1; fi
+          done < <(jq -r '.[].ref' <<< "$TARGETS")
+          exit "$failed"
 
   code-scanning:
     name: Publish skill findings to Code Scanning
@@ -114,7 +258,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: skill-security-audit-${{ github.run_id }}-${{ github.run_attempt }}
+          name: skill-security-audit-candidate-branch-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/skill-reports
       - uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
         with:
