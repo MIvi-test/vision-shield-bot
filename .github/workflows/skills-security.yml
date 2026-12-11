@@ -1,0 +1,122 @@
+name: Skill Security Audit
+
+on:
+  push:
+    paths:
+      - '**/.agents/**'
+      - '**/.agents'
+      - '**/AGENTS.md'
+      - '**/AGENTS.override.md'
+      - 'infra/security/skills/**'
+      - '.github/workflows/skills-security.yml'
+      - '.github/CODEOWNERS'
+      - 'tests/test_skills_audit.py'
+  # The target workflow handles the PR as data. It never checks out its head.
+  pull_request_target:
+    branches: [develop, main]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+    paths:
+      - '**/.agents/**'
+      - '**/.agents'
+      - '**/AGENTS.md'
+      - '**/AGENTS.override.md'
+      - 'infra/security/skills/**'
+      - '.github/workflows/skills-security.yml'
+      - '.github/CODEOWNERS'
+      - 'tests/test_skills_audit.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: skills-audit-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: Audit repository skills
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      sarif: ${{ steps.sarif.outputs.ready }}
+    steps:
+      - name: Initialize reports
+        run: |
+          mkdir -p "$RUNNER_TEMP/skill-reports"
+          printf '%s\n' '{"schema":1,"passed":false,"skills":[],"error":"Audit setup did not complete"}' > "$RUNNER_TEMP/skill-reports/report.json"
+          printf '%s\n' '# Skill Security Audit' '' 'Status **blocked**' 'Complete scans **0**' 'Audit setup did not complete.' > "$RUNNER_TEMP/skill-reports/report.md"
+
+      - name: Checkout trusted auditor
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Materialize candidate skill blobs only
+        env:
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [[ "$CANDIDATE_SHA" != "$GITHUB_SHA" ]]; then
+            git -c credential.helper= fetch --no-tags --depth=1 origin "$CANDIDATE_SHA"
+          fi
+          python3 -I infra/security/skills/snapshot.py "$CANDIDATE_SHA" "$RUNNER_TEMP/skill-candidate"
+
+      - name: Build the trusted scanner
+        run: docker build --platform linux/amd64 --tag vision-skills-audit infra/security/skills
+
+      - name: Audit candidate data offline
+        run: |
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --pids-limit 64 --memory 1g \
+            --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m \
+            --mount "type=bind,src=$RUNNER_TEMP/skill-candidate,dst=/candidate,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/skill-reports,dst=/reports" \
+            vision-skills-audit --skills-dir /candidate/.agents/skills \
+            --lock /candidate/infra/security/skills/skills.lock.json --output /reports
+
+      - name: Publish audit summary
+        if: ${{ always() }}
+        run: cat "$RUNNER_TEMP/skill-reports/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check for complete SARIF
+        id: sarif
+        if: ${{ always() }}
+        run: |
+          if [[ -s "$RUNNER_TEMP/skill-reports/report.sarif" ]]; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload audit reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: skill-security-audit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/skill-reports/
+          if-no-files-found: error
+          retention-days: 14
+
+  code-scanning:
+    name: Publish skill findings to Code Scanning
+    needs: audit
+    if: >-
+      ${{ !cancelled() && needs.audit.outputs.sarif == 'true' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: skill-security-audit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/skill-reports
+      - uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        with:
+          sarif_file: ${{ runner.temp }}/skill-reports/report.sarif
+          category: skill-security-audit
