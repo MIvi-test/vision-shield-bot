@@ -30,6 +30,27 @@ Launch the standalone emulator with `uv run uvicorn max_emulator:create_app --fa
 
 Use four-space indentation and `snake_case` for Python modules and functions; use `PascalCase` for classes. Follow Ruff formatting once configured. The planned frontend uses React and TypeScript; keep component names in `PascalCase` and follow its formatter when introduced. Keep Markdown concise and update affected architecture documents alongside implementation.
 
+## Python Agent Skills
+
+Use the audited repository skills under `.agents/skills/` when available in Codex.
+Apply `python-code-style` and `python-type-safety` when writing Python,
+`python-anti-patterns` when reviewing new or existing Python, and
+`code-simplifier` when a concrete maintenance problem calls for a refactor.
+The [Python engineering standards](docs/engineering/python.md) also apply to
+developers and sessions without skill discovery.
+
+For project conventions, follow the explicit task, applicable repository
+instructions, approved architecture contracts, engineering standards, and tool
+configuration, in that order. Skills provide guidance within those rules and
+the agent's existing permissions. Expand a refactor when the same problem spans
+modules, preserve contracts and operational guarantees, and stop once the stated
+problem is resolved. Record substantial changes and conflicts with upstream
+guidance in the task or PR.
+
+Dev1 reviews skill provenance, instruction changes, findings, and changes to
+the audit mechanism. Quarantine third-party packages and audit them before
+Codex discovery. Follow the [security policy and update procedure](infra/security/skills/README.md).
+
 ## Testing Guidelines
 
 Use pytest for Python and contract tests; Vitest is planned for the frontend. Name Python tests `test_*.py` and test functions `test_*`. No numerical coverage threshold is defined. Prioritize duplicate-event handling, contract validation, authorization, file limits, and failure recovery per `docs/testing.md`. Contract changes require checks on both interacting components.
@@ -40,7 +61,7 @@ History contains Russian and English summaries, including `docs: add architectur
 
 In PR descriptions and responses about repository work, reference the task and explain what changed, how the solution works, and how the affected component or workflow evolved. Include relevant limits and trade-offs. Omit lists of passing tests and checks. Record verification evidence in CI or task result documents.
 
-Use the PR template. Select a reviewer manually and obtain one teammate approval; administrators can bypass protection. CODEOWNERS is deferred. Gitleaks scans every push (all branches/tags) and PR. Python checks and Frontend build run on push and PR; Dependency audit (uv and npm) and CodeQL (Python, GitHub Actions, and JavaScript/TypeScript) run on PR, main/develop pushes, weekly, and manually. Actions are pinned to full commit SHAs. Required checks and CodeQL alert merge protection for main/develop need separate GitHub configuration and verification (S1-19). Preserve completed S1-01, S1-02, S1-04, and S1-05 with Dev1's authorship. Real frontend build and Backend/emulator integration are separate acceptance tasks (S1-11 and S1-16), not reasons to reopen delivered work.
+Use the PR template. Select a reviewer manually and obtain one teammate approval; administrators can bypass protection. CODEOWNERS covers the skill audit paths. Broader ownership is deferred. Gitleaks scans every push (all branches/tags) and PR. Python checks and Frontend build run on push and PR; Dependency audit (uv and npm) and CodeQL (Python, GitHub Actions, and JavaScript/TypeScript) run on PR, main/develop pushes, weekly, and manually. Actions are pinned to full commit SHAs. Required checks and CodeQL alert merge protection for main/develop need separate GitHub configuration and verification (S1-19). Preserve completed S1-01, S1-02, S1-04, and S1-05 with Dev1's authorship. Real frontend build and Backend/emulator integration are separate acceptance tasks (S1-11 and S1-16), not reasons to reopen delivered work.
 
 ## Security & Architecture Boundaries
 
