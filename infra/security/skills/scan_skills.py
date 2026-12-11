@@ -115,7 +115,17 @@ def load_lock(path: Path, scope: str, variant: str) -> dict[str, dict[str, str]]
             f"Missing license notice for {name}",
         )
         if skill["installation"] == scope:
-            packages[name] = skill[f"{variant}_sha256"]
+            package_name = (
+                skill["upstream_path"].rsplit("/", 1)[-1]
+                if variant == "original"
+                else name
+            )
+            require(
+                NAME.fullmatch(package_name) is not None
+                and package_name not in packages,
+                f"Invalid or duplicate package directory for {name}",
+            )
+            packages[package_name] = skill[f"{variant}_sha256"]
 
     require(0 < len(packages) <= MAX_SKILLS, f"Invalid skill count for {scope} scope")
     return packages

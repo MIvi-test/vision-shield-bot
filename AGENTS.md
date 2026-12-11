@@ -30,7 +30,7 @@ Launch the standalone emulator with `uv run uvicorn max_emulator:create_app --fa
 
 Use four-space indentation and `snake_case` for Python modules and functions; use `PascalCase` for classes. Follow Ruff formatting once configured. The planned frontend uses React and TypeScript; keep component names in `PascalCase` and follow its formatter when introduced. Keep Markdown concise and update affected architecture documents alongside implementation.
 
-## Python Agent Skills
+## Agent Skills
 
 Use the audited repository skills under `.agents/skills/` when available in Codex.
 Apply `python-code-style` and `python-type-safety` when writing Python,
@@ -38,6 +38,10 @@ Apply `python-code-style` and `python-type-safety` when writing Python,
 `code-simplifier` when a concrete maintenance problem calls for a refactor.
 The [Python engineering standards](docs/engineering/python.md) also apply to
 developers and sessions without skill discovery.
+
+Use the repository skill `find-project-skills` to discover and compare
+additional skills for this project. Follow the project audit procedure
+before adding a candidate to a Codex discovery directory.
 
 For project conventions, follow the explicit task, applicable repository
 instructions, approved architecture contracts, engineering standards, and tool

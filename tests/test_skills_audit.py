@@ -89,6 +89,7 @@ def make_input(root: Path) -> tuple[Path, Path, dict[str, Any]]:
     ("scenario", "expected"),
     [
         ("clean", None),
+        ("original-alias", None),
         ("tampered", "SHA-256 mismatch"),
         ("symlink", "Symbolic link"),
         ("incomplete", "coverage is incomplete"),
@@ -100,7 +101,18 @@ def make_input(root: Path) -> tuple[Path, Path, dict[str, Any]]:
 )
 def test_admission(tmp_path: Path, scenario: str, expected: str | None) -> None:
     skills, lock_path, report = make_input(tmp_path)
-    if scenario == "tampered":
+    variant = "adapted"
+    if scenario == "original-alias":
+        variant = "original"
+        lock = json.loads(lock_path.read_text(encoding="utf-8"))
+        lock["skills"][0]["name"] = "demo-project-skill"
+        lock_path.write_text(json.dumps(lock), encoding="utf-8")
+        (skills / NAME / "LICENSE.md").unlink()
+        report["components"] = [{"path": "SKILL.md", "executable": False}]
+        report["analysis_completeness"].update(
+            total_components=1, fully_inspected_files=1
+        )
+    elif scenario == "tampered":
         (skills / NAME / "SKILL.md").write_text(SKILL + "\n", encoding="utf-8")
     elif scenario == "symlink":
         (skills / NAME / ".hidden").symlink_to(tmp_path / "outside")
@@ -145,6 +157,8 @@ def test_admission(tmp_path: Path, scenario: str, expected: str | None) -> None:
             str(output),
             "--scanner",
             str(scanner),
+            "--variant",
+            variant,
         ],
         capture_output=True,
         text=True,

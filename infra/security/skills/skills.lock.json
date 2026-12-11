@@ -27,6 +27,30 @@
       "installation": "repository"
     },
     {
+      "name": "find-project-skills",
+      "repository": "https://github.com/vercel-labs/skills",
+      "upstream_path": "skills/find-skills",
+      "upstream_commit": "d6a9216cb6f70efaec9906aa923dd4a3d4b1f5a3",
+      "license": "MIT",
+      "author": "Vercel, Inc.",
+      "upstream_license_sha256": "661142e53c313d2bb5e1b055f5c0a39001450ff1b5e27b89dc4bc7de9a6352ca",
+      "original_sha256": {
+        "SKILL.md": "c00eeea0e13e74fe4a9d84ba0a8542205a1b736d65f13134fe1a6647eb14976f"
+      },
+      "adapted_sha256": {
+        "LICENSE.md": "661142e53c313d2bb5e1b055f5c0a39001450ff1b5e27b89dc4bc7de9a6352ca",
+        "SKILL.md": "52e27e60372a394501dcb6f5ba9cce44dc7564b368e0275f90a6a1037c5506c6"
+      },
+      "local_changes": [
+        "Use the distinct project name find-project-skills to avoid a collision with the user-level find-skills.",
+        "Use read-only discovery tools and assess provenance, bundled files, and required access.",
+        "Replace package-manager examples and unattended global installation with the repository quarantine and review procedure.",
+        "Include the upstream MIT notice as LICENSE.md."
+      ],
+      "scanner_version": "2.13.8",
+      "installation": "repository"
+    },
+    {
       "name": "python-anti-patterns",
       "repository": "https://github.com/wshobson/agents",
       "upstream_path": "plugins/python-development/skills/python-anti-patterns",
