@@ -2,15 +2,15 @@
 
 ## Project Structure & Module Organization
 
-This MAX photo moderation service contains documentation, scaffolding, Python development tooling, CI, and the MAX emulator v0 with tests. Backend now has a mock MAX adapter, PostgreSQL inbox, migrations, consent/submission flow and audit; S1-06 and its S1-07 decisions were approved and merged in PR #12; review follow-ups are documented in docs/results/s1-06-progress.md. S1-17 reply delivery and S1-18 panel API are implemented in review branches; the moderator UI now has login/list/detail against the real API. Compose includes dispatcher/notifier. S1-16 acceptance covers the real Caddy/API and pinned Chromium; independent Dev4 AppSec review and product decisions are still required. Workers and the media path are Sprint 2+. See docs/operations.md and infra/README.md. See apps/backend/README.md, apps/moderator-ui/README.md, and docs/results/s1-06-progress.md.
+This repository contains the MAX photo moderation service and its development
+environment. See the [architecture](docs/ARCHITECTURE.md) for component
+boundaries, the [sprint plan](docs/sprints.md) for task status and acceptance
+criteria, and [task reports](docs/results/) for verification evidence.
 
-- `docs/ARCHITECTURE.md`: architecture entry point; `docs/sprints.md`: task IDs and acceptance criteria.
-- `apps/`: planned `backend/`, `max-emulator/`, `media-worker/`, `cv-worker/`, and `moderator-ui/` applications.
-- `packages/contracts/`: planned event schemas, panel OpenAPI, moderation policies, and anonymized MAX fixtures.
-- `infra/`: infrastructure configuration; the initial `compose.yaml` is at repository root; see docs/operations.md for setup and emulator-reset limitations.
-- `tests/`: planned integration and contract scenarios. Keep test images synthetic or openly licensed and record their sources.
-
-Create directories as implementation begins.
+- `apps/` contains application code, including Backend, the MAX emulator, and the moderator UI.
+- `packages/contracts/` holds shared event schemas, the panel API contract, moderation policies, and anonymized MAX fixtures.
+- `infra/` contains infrastructure and smoke-test tooling. See [operations](docs/operations.md) for Compose setup and emulator resets.
+- `tests/` contains tests and integration scenarios. Keep test images synthetic or openly licensed and record their sources.
 
 When changing Backend code, update `apps/backend/CODE_GUIDE.md` alongside it so the Russian file/function reference stays accurate for Dev2.
 
@@ -24,11 +24,11 @@ When changing Backend code, update `apps/backend/CODE_GUIDE.md` alongside it so 
 - `uv lock --check` and `uv audit --locked`: validate and audit all locked Python dependencies, including development groups, using uv 0.13.6.
 - `gitleaks git . --log-opts="--all" --redact --no-banner --exit-code=1`: scan committed history with Gitleaks 8.30.1.
 
-Launch the standalone emulator with `uv run uvicorn max_emulator:create_app --factory --app-dir apps/max-emulator --host 127.0.0.1 --port 8081`; see `apps/max-emulator/README.md`. Initial Compose is available for S1-03; configure local passwords and follow docs/operations.md. Full acceptance awaits S1-11/S1-17. Never reuse MAX_SOURCE_ID after resetting emulator history; stop the bot before the reset and handle unresolved replies separately. Install Python dependencies with `uv sync --locked`, then use `uv run ruff check .`, `uv run ruff format --check .`, `uv run ty check`, and `uv run pytest`. SDK integration tests bind only to a random localhost port. Frontend CI runs `npm ci`, `npm run lint`, and `npm run build` in `apps/moderator-ui` on Node 24; dependency versions are exact and committed with `package-lock.json`.
+Launch the standalone emulator with `uv run uvicorn max_emulator:create_app --factory --app-dir apps/max-emulator --host 127.0.0.1 --port 8081`. See [the emulator README](apps/max-emulator/README.md) for emulator commands. Stop the bot before resetting emulator history, handle unresolved replies separately, and use a new MAX_SOURCE_ID after the reset. Install Python dependencies with `uv sync --locked`, then use `uv run ruff check .`, `uv run ruff format --check .`, `uv run ty check`, and `uv run pytest`. SDK integration tests bind only to a random localhost port. Frontend CI runs `npm ci`, `npm run lint`, and `npm run build` in `apps/moderator-ui` on Node 24. Dependency versions are exact and committed with `package-lock.json`.
 
 ## Coding Style & Naming Conventions
 
-Use four-space indentation and `snake_case` for Python modules and functions; use `PascalCase` for classes. Follow Ruff formatting once configured. The planned frontend uses React and TypeScript; keep component names in `PascalCase` and follow its formatter when introduced. Keep Markdown concise and update affected architecture documents alongside implementation.
+Use four-space indentation and `snake_case` for Python modules and functions. Use `PascalCase` for classes and React components. Follow Ruff formatting for Python and the frontend's conventions for React and TypeScript. Keep Markdown concise and update affected architecture documents alongside implementation.
 
 ## Agent Skills
 
