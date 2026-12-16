@@ -123,7 +123,7 @@ def decode_cursor(cursor: str, status: str | None):
         fail(422, "validation_error")
 
 
-def router(
+def router(  # noqa: C901 - includes nested API handlers
     session_dependency, allowed_origins: list[str], secure_cookie: bool
 ) -> APIRouter:
     api = APIRouter(prefix="/api")
@@ -154,7 +154,7 @@ def router(
         return identity
 
     @api.post("/auth/login")
-    def login(
+    def login(  # noqa: C901 - existing S1-18 login flow, complexity 16
         data: LoginRequest,
         request: Request,
         response: Response,

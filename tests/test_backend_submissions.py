@@ -121,9 +121,12 @@ def test_document_creates_candidate_without_download(db_engine, campaign_id):
 
 @pytest.mark.parametrize("slug", ["Uppercase", "has space", "../bad", "-first", ""])
 def test_campaign_slug_matches_policy(db_engine, slug):
-    with Session(db_engine) as session, session.begin():
-        with pytest.raises(ValueError, match="Slug"):
-            register_campaign(session, slug, "v1", "Тестовые правила")
+    with (
+        Session(db_engine) as session,
+        session.begin(),
+        pytest.raises(ValueError, match="Slug"),
+    ):
+        register_campaign(session, slug, "v1", "Тестовые правила")
 
 
 def test_upgrade_preserves_existing_inbox(db_engine):
@@ -310,9 +313,12 @@ def test_photo_caption_cannot_grant_consent(db_engine, campaign_id):
 
 
 def test_rules_version_is_immutable(db_engine, campaign_id):
-    with pytest.raises(ValueError, match="нельзя менять"):
-        with Session(db_engine) as session, session.begin():
-            register_campaign(session, "test", "v1", "Подменённый текст.")
+    with (
+        pytest.raises(ValueError, match="нельзя менять"),
+        Session(db_engine) as session,
+        session.begin(),
+    ):
+        register_campaign(session, "test", "v1", "Подменённый текст.")
     with Session(db_engine) as session:
         rules = session.get(CampaignRules, (campaign_id, "v1"))
         assert rules is not None
