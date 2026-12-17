@@ -36,8 +36,7 @@ async def run():
                     bot_id=identity.user_id,
                 )
                 print(f"Decision notification {notification_id}: {result}", flush=True)
-                if result == "rate_limited":
-                    await asyncio.sleep(1)
+
     finally:
         await bot.close_session()
         limiter.client.close()

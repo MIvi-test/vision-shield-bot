@@ -16,6 +16,7 @@ from backend.database import (
     MediaOutbox,
     Submission,
 )
+from backend.lifecycle import system_transition
 from backend.media_results import CONTRACTS
 
 
@@ -82,23 +83,7 @@ def register_quarantined(
             .returning(MediaAsset.id)
         ).scalar_one_or_none()
         if inserted is None:
-            submission.status = "rejected"
-            submission.version += 1
-            submission.updated_at = now
-            session.add(
-                AuditEvent(
-                    id=uuid4(),
-                    submission_id=submission.id,
-                    sequence=submission.version,
-                    source_inbox_event_id=submission.source_inbox_event_id,
-                    occurred_at=now,
-                    from_status="validating",
-                    to_status="rejected",
-                    reason_code="DUPLICATE",
-                    actor="system",
-                    actor_id=None,
-                )
-            )
+            system_transition(session, submission, "rejected", "DUPLICATE")
             return "duplicate"
         outbox_id, event_id = uuid4(), uuid4()
         target_key = f"submissions/{submission_id}/{asset_id}/{operation_id}.jpg"

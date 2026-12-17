@@ -78,6 +78,8 @@ def create_mock_bot() -> Bot:
     bot = Bot(
         token=os.getenv("MAX_EMULATOR_TOKEN", "local-emulator-token"),
         auto_requests=False,
+        after_upload_attempts=1,
+        after_upload_retry_delay=0,
         default_connection=DefaultConnectionProperties(timeout=30, max_retries=0),
     )
     bot.set_api_url(url.rstrip("/"))
@@ -97,6 +99,8 @@ def create_bot() -> Bot:
     bot = Bot(
         token=token,
         auto_requests=False,
+        after_upload_attempts=1,
+        after_upload_retry_delay=0,
         default_connection=DefaultConnectionProperties(timeout=30, max_retries=0),
     )
     bot.set_api_url("https://platform-api2.max.ru")

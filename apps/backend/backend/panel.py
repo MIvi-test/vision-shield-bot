@@ -34,6 +34,7 @@ Status = Literal[
     "awaiting_consent",
     "validating",
     "moderating",
+    "processing_failed",
     "review_required",
     "approved",
     "rejected",
@@ -46,6 +47,8 @@ MESSAGES = {
     "validation_error": "Неверные параметры запроса.",
     "rate_limited": "Слишком много попыток. Повторите позже.",
     "not_found": "Заявка не найдена.",
+    "version_conflict": "Заявка изменилась. Перечитайте её перед решением.",
+    "invalid_state": "Решение для текущего состояния недоступно.",
     "conflict": "Заявка изменилась или недоступна для решения. Обновите страницу.",
     "internal_error": "Что-то пошло не так. Повторите позже.",
     "preview_unavailable": "Превью временно недоступно.",
@@ -68,6 +71,9 @@ class DecisionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     version: int = Field(ge=1)
     decision: Literal["approve", "reject"]
+    internal_comment: str | None = Field(
+        default=None, min_length=1, max_length=1000, repr=False
+    )
     reason: (
         Literal[
             "MODERATOR_REJECTED_OFF_TOPIC",
@@ -210,9 +216,10 @@ def router(
                 version=data.version,
                 decision=data.decision,
                 reason=data.reason,
+                internal_comment=data.internal_comment,
             )
-        except DecisionConflict:
-            fail(409, "conflict")
+        except DecisionConflict as exc:
+            fail(409, exc.code)
         except LookupError:
             fail(404, "not_found")
         except PermissionError:

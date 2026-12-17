@@ -310,7 +310,10 @@ paths:
         - $ref: '#/components/parameters/SubmissionId'
       responses:
         '200':
-          description: Очищенный JPEG; Cache-Control no-store.
+          description: Очищенный JPEG.
+          headers:
+            Cache-Control:
+              schema: {type: string, const: no-store}
           content:
             image/jpeg:
               schema:
@@ -349,9 +352,23 @@ paths:
               properties:
                 version: {type: integer, minimum: 1}
                 decision: {type: string, enum: [approve, reject]}
+                internal_comment:
+                  type: [string, "null"]
+                  minLength: 1
+                  maxLength: 1000
+                  description: Внутренний комментарий, обязателен для MODERATOR_REJECTED_OTHER. Не выдаётся в пользовательских сообщениях и истории панели.
                 reason:
                   type: [string, 'null']
                   enum: [MODERATOR_REJECTED_OFF_TOPIC, MODERATOR_REJECTED_PROHIBITED, MODERATOR_REJECTED_LOW_QUALITY, MODERATOR_REJECTED_OTHER, null]
+              allOf:
+                - if:
+                    required: [reason]
+                    properties:
+                      reason: {const: MODERATOR_REJECTED_OTHER}
+                  then:
+                    required: [internal_comment]
+                    properties:
+                      internal_comment: {type: string, minLength: 1, maxLength: 1000, pattern: '\S'}
               oneOf:
                 - properties:
                     decision: {const: approve}
@@ -375,7 +392,7 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409':
-          description: Версия или состояние заявки изменились.
+          description: version_conflict — устаревшая версия; invalid_state — решение недоступно в текущем состоянии.
           content:
             application/json:
               schema:
@@ -427,6 +444,7 @@ components:
 
         - `awaiting_consent` — ждём согласия с правилами;
         - `validating` — идёт проверка файла (в спринте 1 только ожидание);
+        - `processing_failed` — технический сбой; требуется контролируемый перезапуск оператором;
         - `moderating` — файл очищен, работает автоматическая модерация;
         - `review_required` — нужно решение человека;
         - `approved` — одобрено;
@@ -434,6 +452,7 @@ components:
       enum:
         - awaiting_consent
         - validating
+        - processing_failed
         - moderating
         - review_required
         - approved
@@ -571,7 +590,7 @@ components:
                   properties:
                     status:
                       type: string
-                      enum: [pending, sending, sent, publication_unknown]
+                      enum: [pending, sending, sent, preparation_failed, publication_unknown]
                     message_id:
                       type: [string, 'null']
             decision_notification:
@@ -612,6 +631,8 @@ components:
         - csrf_failed
         - not_found
         - conflict
+        - version_conflict
+        - invalid_state
         - validation_error
         - rate_limited
         - internal_error

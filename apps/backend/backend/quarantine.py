@@ -3,16 +3,18 @@
 import asyncio
 import os
 import tempfile
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import boto3
 from botocore.config import Config
-from sqlalchemy import select, text, tuple_
+from sqlalchemy import or_, select, text, tuple_
 from sqlalchemy.orm import Session
 
 from backend.database import InboxEvent, MediaAsset, Submission
-from backend.fetcher import download_submission_attachment
+from backend.fetcher import FetchError, download_submission_attachment
+from backend.lifecycle import system_transition
 from backend.media_intake import quarantine_key, register_quarantined
 
 
@@ -68,6 +70,10 @@ def eligible_submissions(
             .join(InboxEvent, InboxEvent.id == Submission.source_inbox_event_id)
             .where(
                 Submission.status == "validating",
+                or_(
+                    Submission.next_fetch_at.is_(None),
+                    Submission.next_fetch_at <= datetime.now(UTC),
+                ),
                 Submission.consent_id.is_not(None),
                 InboxEvent.source_id == source_id,
                 InboxEvent.bot_id == bot_id,
@@ -93,6 +99,10 @@ def still_eligible(engine, *, submission_id: UUID, source_id: str, bot_id: int) 
                 .where(
                     Submission.id == submission_id,
                     Submission.status == "validating",
+                    or_(
+                        Submission.next_fetch_at.is_(None),
+                        Submission.next_fetch_at <= datetime.now(UTC),
+                    ),
                     Submission.consent_id.is_not(None),
                     InboxEvent.source_id == source_id,
                     InboxEvent.bot_id == bot_id,
@@ -134,6 +144,21 @@ async def quarantine_submission(
                 bot_id=bot_id,
             ):
                 return "not_eligible"
+            with Session(engine) as session, session.begin():
+                submission = session.execute(
+                    select(Submission)
+                    .where(Submission.id == submission_id)
+                    .with_for_update()
+                ).scalar_one()
+                if submission.fetch_attempts >= 3:
+                    system_transition(
+                        session, submission, "rejected", "FETCH_RETRIES_EXHAUSTED"
+                    )
+                    return "rejected"
+                submission.fetch_attempts += 1
+                submission.next_fetch_at = datetime.now(UTC) + timedelta(
+                    seconds=30 * submission.fetch_attempts
+                )
             operation_id = uuid4()
             with tempfile.TemporaryFile() as temporary:
                 metadata = await download_submission_attachment(
@@ -163,6 +188,19 @@ async def quarantine_submission(
                 sha256=metadata.sha256,
                 size_bytes=metadata.size_bytes,
             )
+        except Exception as exc:
+            with Session(engine) as session, session.begin():
+                submission = session.execute(
+                    select(Submission)
+                    .where(Submission.id == submission_id)
+                    .with_for_update()
+                ).scalar_one()
+                if submission.status == "validating":
+                    permanent = isinstance(exc, FetchError) and exc.permanent
+                    if permanent or submission.fetch_attempts >= 3:
+                        reason = exc.code if permanent else "FETCH_RETRIES_EXHAUSTED"
+                        system_transition(session, submission, "rejected", reason)
+            raise
         finally:
             try:
                 connection.execute(

@@ -140,18 +140,25 @@ async def test_notifier_rejects_numeric_id_without_requeue(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_notifier_requeues_rate_limited_message(monkeypatch):
+async def test_notifier_delivers_other_recipient_while_first_is_rate_limited(
+    monkeypatch,
+):
     class StopConsumer(Exception):
         pass
 
     engine, bot, channel = Mock(), AsyncMock(), Mock()
     bot.get_me.return_value = SimpleNamespace(user_id=1001)
-    event_id = uuid4()
+    first, second = uuid4(), uuid4()
     channel.basic_get.side_effect = [
         (
             SimpleNamespace(delivery_tag=7),
             None,
-            json.dumps({"event_id": str(event_id)}).encode(),
+            json.dumps({"event_id": str(first)}).encode(),
+        ),
+        (
+            SimpleNamespace(delivery_tag=8),
+            None,
+            json.dumps({"event_id": str(second)}).encode(),
         ),
         StopConsumer(),
     ]
@@ -160,11 +167,13 @@ async def test_notifier_requeues_rate_limited_message(monkeypatch):
     monkeypatch.setattr(delivery, "create_bot", lambda: bot)
     monkeypatch.setattr(delivery, "InboxStore", lambda *args: Mock())
     monkeypatch.setattr(delivery, "connect", lambda queue: (connection, channel))
-    monkeypatch.setattr(delivery, "notify", AsyncMock(return_value=1))
+    send = AsyncMock(side_effect=[60_000, 0])
+    monkeypatch.setattr(delivery, "notify", send)
     with pytest.raises(StopConsumer):
         await asyncio.wait_for(delivery.run("notifier"), timeout=3)
-    channel.basic_nack.assert_called_once_with(7, requeue=True)
-    channel.basic_ack.assert_not_called()
+    assert [call.args[2] for call in send.await_args_list] == [first, second]
+    channel.basic_ack.assert_called_once_with(8)
+    channel.basic_nack.assert_not_called()
 
 
 @pytest.mark.anyio
@@ -275,3 +284,28 @@ async def test_notifier_with_real_sdk_and_emulator(db_engine, emulator_url):
             assert len((await client.get("/__test__/outgoing")).json()["messages"]) == 1
     finally:
         await bot.close_session()
+
+
+def test_media_dispatcher_waits_only_when_outbox_is_empty(monkeypatch):
+    class StopDispatcher(Exception):
+        pass
+
+    connection, channel, engine = Mock(), Mock(), Mock()
+    connection.channel.return_value = channel
+    monkeypatch.setattr(delivery, "database_engine", lambda: engine)
+    monkeypatch.setattr(delivery.pika, "BlockingConnection", lambda params: connection)
+    monkeypatch.setattr(delivery.pika, "URLParameters", lambda value: Mock())
+    monkeypatch.setenv("BACKEND_MEDIA_DISPATCH_AMQP_URL", "unused-local-test-setting")
+    monkeypatch.setattr(
+        delivery,
+        "dispatch_media_one",
+        Mock(side_effect=[True, False, StopDispatcher()]),
+    )
+    with pytest.raises(StopDispatcher):
+        delivery.run_media_dispatcher()
+    assert [
+        call.kwargs["time_limit"]
+        for call in connection.process_data_events.call_args_list
+    ] == [0, 0, 0.5, 0]
+    channel.confirm_delivery.assert_called_once()
+    connection.close.assert_called_once()

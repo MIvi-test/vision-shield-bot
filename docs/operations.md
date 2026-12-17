@@ -333,3 +333,11 @@ python3 infra/scripts/smoke_pipeline.py
 `memory.max = 805306368` байт. Probe проверяет cgroup и изоляцию.
 Фактическое потребление декодера измеряется при интеграции Media worker.
 [Сценарии измерений и бюджет стенда](results/capacity-planning.md#валидация-памяти-media).
+
+### S2: разбор отказов Backend
+
+Порядок сверки PostgreSQL, B2-очередей/DLQ и контролируемого перезапуска media
+описан в [Backend README](../apps/backend/README.md#восстановление-файлового-пути-после-ревью-36).
+Автоматический разбор DLQ и GC осиротевших объектов остаются будущими задачами.
+Overlay `compose.s2-backend.yaml` использует `!override` для зависимостей bot,
+dispatcher и notifier: реальный MAX не ожидает здорового эмулятора.

@@ -26,7 +26,9 @@ REJECTION_REASONS = frozenset(
 
 
 class DecisionConflict(Exception):
-    pass
+    def __init__(self, message: str, code: str = "invalid_state"):
+        super().__init__(message)
+        self.code = code
 
 
 def decide_submission(
@@ -37,7 +39,14 @@ def decide_submission(
     version: int,
     decision: str,
     reason: str | None = None,
+    internal_comment: str | None = None,
 ) -> str:
+    if internal_comment is not None:
+        internal_comment = internal_comment.strip()
+        if not 1 <= len(internal_comment) <= 1000:
+            raise ValueError("Invalid internal comment")
+    if reason == "MODERATOR_REJECTED_OTHER" and not internal_comment:
+        raise ValueError("Internal comment required for OTHER")
     if decision == "approve":
         if reason is not None:
             raise ValueError("Approve does not take a rejection reason")
@@ -61,8 +70,10 @@ def decide_submission(
         ).scalar_one_or_none()
         if submission is None:
             raise LookupError("Submission not found")
-        if submission.version != version or submission.status != "review_required":
-            raise DecisionConflict("Submission changed or is not in review")
+        if submission.version != version:
+            raise DecisionConflict("Submission version changed", "version_conflict")
+        if submission.status != "review_required":
+            raise DecisionConflict("Submission is not in review")
         media_rows = session.scalars(
             select(MediaOperation).where(
                 MediaOperation.submission_id == submission_id,
@@ -101,11 +112,16 @@ def decide_submission(
                 reason_code=reason,
                 actor="moderator",
                 actor_id=moderator_id,
+                internal_comment=internal_comment,
             )
         )
         session.add(
             DecisionNotification(
-                id=uuid4(), submission_id=submission.id, state="pending", created_at=now
+                id=uuid4(),
+                submission_id=submission.id,
+                state="pending",
+                reason_code=reason,
+                created_at=now,
             )
         )
         if decision == "approve":

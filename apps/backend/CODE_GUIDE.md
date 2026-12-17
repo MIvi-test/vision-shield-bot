@@ -654,3 +654,43 @@ Secure-cookie включена по умолчанию; false разрешает
 
 Спринт считается принятым командой после ревью PR, успешного CI и проверки
 Dev4; локальные тесты сами по себе не закрывают продуктовые согласования.
+
+## Исправления ревью S2 / PR #36
+
+- `lifecycle.system_transition()` атомарно обновляет статус, версию и аудит;
+  для системного отказа добавляет `DecisionNotification` с кодом причины.
+  Текст уведомления не приписывает технический отказ модератору.
+- `quarantine_submission()` под advisory lock фиксирует попытку до I/O.
+  `fetch_attempts` и `next_fetch_at` сохраняются в PostgreSQL: до трёх попыток
+  с задержкой 30/60/90 секунд; постоянная ошибка завершает заявку сразу.
+  `eligible_submissions()` и `still_eligible()` исключают отложенные заявки.
+- `MaxPublisher.prepare()` проверяет sanitized и загружает изображение;
+  `send_prepared()` выполняет только отправку поста. `deliver_publication()`
+  удерживает advisory lock операции, готовит изображение до `sending`,
+  берёт permit непосредственно перед постом и фиксирует неизвестный результат
+  без автоматического повтора. Три ошибки подготовки дают `preparation_failed`.
+- `recover_publications()` проверяет только операции своего source/bot. Если
+  lock отправителя свободен, `sending` становится `publication_unknown` с аудитом;
+  активная отправка не затрагивается. `create_bot()` отключает оба механизма
+  повторов SDK: transport и after-upload; один permit соответствует одной
+  попытке отправки сообщения. Фиксированной паузы после upload нет.
+- `media.failed` переводит заявку в `processing_failed`. `media_recovery.main()`
+  предоставляет операторские `mark-exhausted` и `retry` по operation_id и версии.
+  `recover_media()` создаёт новые operation/event/target и outbox атомарно,
+  старый результат уже не может изменить заявку. HTTP-ручка перезапуска не введена.
+- `defer_decision()` сохраняет точное `retry_after_ms`; `pending_decisions()`
+  выбирает готовые операции. Notifier ответов держит до 1000 отложенных unacked
+  сообщений и обслуживает другие чаты; при остановке брокер вернёт их в очередь.
+- `run_media_dispatcher()` обслуживает heartbeat без ожидания при непустом
+  outbox, ждёт только при отсутствии работы.
+- `DecisionConflict.code` различает `version_conflict` и `invalid_state`.
+  `DecisionRequest.internal_comment` обязателен для `MODERATOR_REJECTED_OTHER`
+  после trim, максимум 1000 символов. Сохраняется в приватном поле аудита,
+  не попадает в историю API, уведомление автору или брокер.
+- Миграция `0011_review_recovery` добавляет поля повторов, внутреннего комментария
+  и статус технического сбоя. Downgrade запрещён при неразобранных
+  `processing_failed`, чтобы не переписать состояние заявки молча.
+
+`media_results.invalid_result_diagnostic()` сохраняет digest, имя очереди и только
+корректные UUID event/operation/submission; прочие поля и заголовки не копируются.
+Это позволяет сверять диагностическую DLQ с БД без хранения недоверенного тела.

@@ -6,7 +6,7 @@ import logging
 import os
 from datetime import UTC, datetime
 from pathlib import Path
-from uuid import UUID, uuid4, uuid5
+from uuid import UUID, uuid5
 
 import pika
 from jsonschema import Draft202012Validator
@@ -16,12 +16,12 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from backend.database import (
-    AuditEvent,
     MediaOperation,
     ProcessedEvent,
     Submission,
     database_engine,
 )
+from backend.lifecycle import system_transition
 
 CONTRACTS = Path(__file__).resolve().parents[3] / "packages" / "contracts"
 SCHEMA_BASE = "https://contracts.vision-shield-bot.example/events/"
@@ -134,26 +134,32 @@ def apply_result(engine, event: dict) -> str:
         else:
             operation.state = "failed"
             # System failures require a controlled restart, not moderator approval.
-            new_status, reason = "validating", "MEDIA_PROCESSING_FAILED"
-        previous = submission.status
-        submission.status = new_status
-        submission.version += 1
-        submission.updated_at = datetime.now(UTC)
-        session.add(
-            AuditEvent(
-                id=uuid4(),
-                submission_id=submission.id,
-                sequence=submission.version,
-                source_inbox_event_id=submission.source_inbox_event_id,
-                occurred_at=submission.updated_at,
-                from_status=previous,
-                to_status=new_status,
-                reason_code=reason,
-                actor="system",
-                actor_id=None,
-            )
-        )
+            new_status, reason = "processing_failed", "MEDIA_PROCESSING_FAILED"
+        system_transition(session, submission, new_status, reason)
     return "applied"
+
+
+def invalid_result_diagnostic(body: bytes, queue: str) -> bytes:
+    """Retain only bounded UUID correlation, never arbitrary untrusted strings."""
+    diagnostic = {
+        "reason": "INVALID_RESULT",
+        "queue": queue,
+        "body_sha256": hashlib.sha256(body).hexdigest(),
+    }
+    if len(body) <= 65536:
+        try:
+            value = json.loads(body)
+            if isinstance(value, dict):
+                for key in ("event_id", "operation_id", "submission_id"):
+                    candidate = value.get(key)
+                    if isinstance(candidate, str) and len(candidate) == 36:
+                        try:
+                            diagnostic[key] = str(UUID(candidate))
+                        except ValueError:
+                            pass
+        except ValueError, UnicodeDecodeError:
+            pass
+    return json.dumps(diagnostic).encode("utf-8")
 
 
 def handle_delivery(
@@ -171,13 +177,7 @@ def handle_delivery(
     except ValueError:
         # Untrusted body can contain secrets: dead-letter only a digest and
         # bounded metadata, never copy the original body or headers.
-        diagnostic = json.dumps(
-            {
-                "reason": "INVALID_RESULT",
-                "queue": queue,
-                "body_sha256": hashlib.sha256(body).hexdigest(),
-            }
-        ).encode("utf-8")
+        diagnostic = invalid_result_diagnostic(body, queue)
         channel.basic_publish(
             exchange="vision.dead",
             routing_key="backend.dead",

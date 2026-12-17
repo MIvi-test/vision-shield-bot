@@ -7,7 +7,11 @@ from backend.database import database_engine
 from backend.fetcher import checked_url
 from backend.max_publisher import MaxPublisher, pending_publications
 from backend.polling import create_bot, source_id
-from backend.publication import PublicationRecipient, deliver_publication
+from backend.publication import (
+    PublicationRecipient,
+    deliver_publication,
+    recover_publications,
+)
 from backend.quarantine import object_client
 from backend.rate_limit import configured_outbound_limiter
 
@@ -43,6 +47,9 @@ async def run():
         recipient = PublicationRecipient(source, identity.user_id, chat_id)
         publisher = MaxPublisher(bot, client, chat_id=chat_id, upload_hosts=hosts)
         while True:
+            await asyncio.to_thread(
+                recover_publications, engine, source_id=source, bot_id=identity.user_id
+            )
             operations = await asyncio.to_thread(
                 pending_publications, engine, source_id=source, bot_id=identity.user_id
             )
@@ -53,12 +60,13 @@ async def run():
                 result = await deliver_publication(
                     engine,
                     operation_id,
-                    publisher.send,
+                    publisher.send_prepared,
+                    prepare=publisher.prepare,
                     limiter=limiter,
                     recipient=recipient,
                 )
                 print(f"Publication {operation_id}: {result}", flush=True)
-                if result == "rate_limited":
+                if result in {"rate_limited", "preparation_failed"}:
                     await asyncio.sleep(1)
     finally:
         await bot.close_session()

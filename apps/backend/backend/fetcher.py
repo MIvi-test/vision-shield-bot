@@ -24,6 +24,12 @@ class FetchError(Exception):
     def __init__(self, code: str):
         super().__init__(code)
         self.code = code
+        self.permanent = code in {
+            "SOURCE_NOT_ALLOWED",
+            "FILE_TOO_LARGE",
+            "ATTACHMENT_INVALID",
+            "ATTACHMENT_NOT_FOUND",
+        }
 
 
 @dataclass(frozen=True)
@@ -199,6 +205,12 @@ async def download_attachment(
                         url = urljoin(url, location)
                         continue
                     if response.status != 200:
+                        if response.status == 413:
+                            raise FetchError("FILE_TOO_LARGE")
+                        if response.status in {404, 410}:
+                            raise FetchError("ATTACHMENT_NOT_FOUND")
+                        if response.status in {400, 415}:
+                            raise FetchError("ATTACHMENT_INVALID")
                         raise FetchError("ATTACHMENT_UNAVAILABLE")
                     if (
                         response.headers.get("Content-Encoding", "identity").lower()

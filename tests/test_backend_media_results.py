@@ -187,7 +187,7 @@ def test_media_result_applied_once_and_stale_blocked(db_engine, campaign_id):
         ),
         (
             "media.failed.storage-unavailable.json",
-            "validating",
+            "processing_failed",
             "failed",
             "MEDIA_PROCESSING_FAILED",
         ),
@@ -237,3 +237,20 @@ def test_media_failure_is_audited_without_approval(
             .order_by(AuditEvent.sequence.desc())
         ).first()
         assert audit is not None and audit.reason_code == reason
+
+
+def test_invalid_result_diagnostic_keeps_only_valid_internal_uuid():
+    from backend.media_results import invalid_result_diagnostic
+
+    operation_id = uuid4()
+    body = json.dumps(
+        {
+            "operation_id": str(operation_id),
+            "submission_id": "sensitive text",
+            "payload": "sensitive text",
+        }
+    ).encode()
+    diagnostic = json.loads(invalid_result_diagnostic(body, "backend.results.3"))
+    assert diagnostic["operation_id"] == str(operation_id)
+    assert "submission_id" not in diagnostic
+    assert "sensitive" not in json.dumps(diagnostic)

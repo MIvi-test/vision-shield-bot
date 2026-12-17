@@ -145,3 +145,30 @@ async def test_rejects_encoded_transfer(monkeypatch):
         await download_attachment(
             "https://media.example.org/file", io.BytesIO(), allowed_hosts=HOSTS
         )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "status,code,permanent",
+    [
+        (400, "ATTACHMENT_INVALID", True),
+        (404, "ATTACHMENT_NOT_FOUND", True),
+        (410, "ATTACHMENT_NOT_FOUND", True),
+        (413, "FILE_TOO_LARGE", True),
+        (415, "ATTACHMENT_INVALID", True),
+        (429, "ATTACHMENT_UNAVAILABLE", False),
+        (503, "ATTACHMENT_UNAVAILABLE", False),
+    ],
+)
+async def test_http_failure_classification_preserves_actual_reason(
+    monkeypatch, status, code, permanent
+):
+    session = Session([Response([], status=status)])
+    monkeypatch.setattr("backend.fetcher.aiohttp.ClientSession", lambda **kw: session)
+    with pytest.raises(FetchError) as error:
+        await download_attachment(
+            "https://media.example.org/file", io.BytesIO(), allowed_hosts=HOSTS
+        )
+    assert error.value.code == code
+    assert error.value.permanent is permanent
+    assert len(session.calls) == 1

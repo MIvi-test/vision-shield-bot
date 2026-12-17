@@ -3,10 +3,10 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import or_, select, text
 from sqlalchemy.orm import Session
 
 from backend.database import (
@@ -65,13 +65,19 @@ def publication_pending(engine, operation_id: UUID) -> bool:
                 select(PublicationOperation.id).where(
                     PublicationOperation.id == operation_id,
                     PublicationOperation.state == "pending",
+                    or_(
+                        PublicationOperation.next_attempt_at.is_(None),
+                        PublicationOperation.next_attempt_at <= datetime.now(UTC),
+                    ),
                 )
             )
             is not None
         )
 
 
-def claim_publication(engine, operation_id: UUID) -> PublicationAttempt | None:
+def claim_publication(
+    engine, operation_id: UUID, *, claim: bool = True
+) -> PublicationAttempt | None:
     """Commit sending before returning; an interrupted attempt must not be retried."""
     with Session(engine) as session, session.begin():
         operation = session.execute(
@@ -79,7 +85,14 @@ def claim_publication(engine, operation_id: UUID) -> PublicationAttempt | None:
             .where(PublicationOperation.id == operation_id)
             .with_for_update()
         ).scalar_one_or_none()
-        if operation is None or operation.state != "pending":
+        if (
+            operation is None
+            or operation.state != "pending"
+            or (
+                operation.next_attempt_at is not None
+                and operation.next_attempt_at > datetime.now(UTC)
+            )
+        ):
             return None
         submission = session.execute(
             select(Submission)
@@ -97,8 +110,9 @@ def claim_publication(engine, operation_id: UUID) -> PublicationAttempt | None:
             or not 1 <= media.sanitized_size <= MAX_PREVIEW_BYTES
         ):
             raise ValueError("Publication is not eligible")
-        operation.state = "sending"
-        record_publication_event(session, submission, "PUBLICATION_STARTED")
+        if claim:
+            operation.state = "sending"
+            record_publication_event(session, submission, "PUBLICATION_STARTED")
         return PublicationAttempt(
             operation.id,
             submission.id,
@@ -134,17 +148,29 @@ def finish_publication(engine, operation_id: UUID, *, message_id: str | None) ->
         )
 
 
-async def deliver_publication(
+async def _deliver_publication(
     engine,
     operation_id: UUID,
     send: Callable[[PublicationAttempt], Awaitable[str]],
     *,
     limiter: SharedRateLimiter | None = None,
     recipient: PublicationRecipient | None = None,
+    prepare: Callable | None = None,
 ) -> str:
     """One external call per claimed operation, including ambiguous failures."""
     if (limiter is None) != (recipient is None):
         raise ValueError("Publication limiter and recipient must be supplied together")
+    if prepare is not None:
+        attempt = await asyncio.to_thread(
+            claim_publication, engine, operation_id, claim=False
+        )
+        if attempt is None:
+            return "not_claimed"
+        try:
+            prepared = await prepare(attempt)
+        except Exception:
+            await asyncio.to_thread(defer_preparation, engine, operation_id)
+            return "preparation_failed"
     if limiter is not None and recipient is not None:
         if not await asyncio.to_thread(publication_pending, engine, operation_id):
             return "not_claimed"
@@ -161,7 +187,7 @@ async def deliver_publication(
     if attempt is None:
         return "not_claimed"
     try:
-        message_id = await send(attempt)
+        message_id = await send(prepared if prepare is not None else attempt)
         if (
             not isinstance(message_id, str)
             or not message_id.strip()
@@ -177,3 +203,103 @@ async def deliver_publication(
         finish_publication, engine, operation_id, message_id=message_id
     )
     return "sent"
+
+
+def publication_lock_key(operation_id: UUID) -> int:
+    return int.from_bytes(operation_id.bytes[:8], "big", signed=True)
+
+
+async def deliver_publication(engine, operation_id: UUID, send, **kwargs) -> str:
+    with engine.connect() as connection:
+        key = publication_lock_key(operation_id)
+        acquired = connection.scalar(
+            text("SELECT pg_try_advisory_lock(:key)"), {"key": key}
+        )
+        connection.commit()
+        if not acquired:
+            return "not_claimed"
+        try:
+            return await _deliver_publication(engine, operation_id, send, **kwargs)
+        finally:
+            try:
+                connection.execute(
+                    text("SELECT pg_advisory_unlock(:key)"), {"key": key}
+                )
+                connection.commit()
+            except Exception:
+                connection.invalidate()
+                raise
+
+
+def recover_publications(engine, *, source_id: str, bot_id: int) -> int:
+    """Only a sending operation whose session lock is gone can be interrupted."""
+    from backend.database import InboxEvent
+
+    with Session(engine) as session:
+        ids = list(
+            session.scalars(
+                select(PublicationOperation.id)
+                .join(Submission, Submission.id == PublicationOperation.submission_id)
+                .join(InboxEvent, InboxEvent.id == Submission.source_inbox_event_id)
+                .where(
+                    PublicationOperation.state == "sending",
+                    InboxEvent.source_id == source_id,
+                    InboxEvent.bot_id == bot_id,
+                )
+            )
+        )
+    recovered = 0
+    for operation_id in ids:
+        with engine.connect() as connection:
+            key = publication_lock_key(operation_id)
+            acquired = connection.scalar(
+                text("SELECT pg_try_advisory_lock(:key)"), {"key": key}
+            )
+            connection.commit()
+            if not acquired:
+                continue
+            try:
+                with Session(engine) as session:
+                    state = session.scalar(
+                        select(PublicationOperation.state).where(
+                            PublicationOperation.id == operation_id
+                        )
+                    )
+                if state == "sending":
+                    finish_publication(engine, operation_id, message_id=None)
+                    recovered += 1
+            finally:
+                try:
+                    connection.execute(
+                        text("SELECT pg_advisory_unlock(:key)"), {"key": key}
+                    )
+                    connection.commit()
+                except Exception:
+                    connection.invalidate()
+                    raise
+    return recovered
+
+
+def defer_preparation(engine, operation_id: UUID):
+    with Session(engine) as session, session.begin():
+        row = session.execute(
+            select(PublicationOperation)
+            .where(PublicationOperation.id == operation_id)
+            .with_for_update()
+        ).scalar_one()
+        if row.state != "pending":
+            return
+        row.preparation_attempts += 1
+        row.next_attempt_at = datetime.now(UTC) + timedelta(
+            seconds=30 * row.preparation_attempts
+        )
+        if row.preparation_attempts >= 3:
+            row.state = "preparation_failed"
+            submission = session.execute(
+                select(Submission)
+                .where(Submission.id == row.submission_id)
+                .with_for_update()
+            ).scalar_one()
+            record_publication_event(
+                session, submission, "PUBLICATION_PREPARATION_FAILED"
+            )

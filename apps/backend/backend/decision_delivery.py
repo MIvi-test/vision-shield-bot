@@ -2,9 +2,10 @@
 
 import asyncio
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from backend.database import DecisionNotification, InboxEvent, Submission
@@ -16,6 +17,7 @@ class DecisionRecipient:
     chat_id: int
     submission_id: UUID
     status: str
+    reason_code: str | None = None
 
 
 def pending_decisions(engine, *, source_id: str, bot_id: int, limit: int = 100):
@@ -27,6 +29,10 @@ def pending_decisions(engine, *, source_id: str, bot_id: int, limit: int = 100):
                 .join(InboxEvent, InboxEvent.id == Submission.source_inbox_event_id)
                 .where(
                     DecisionNotification.state == "pending",
+                    or_(
+                        DecisionNotification.next_attempt_at.is_(None),
+                        DecisionNotification.next_attempt_at <= datetime.now(UTC),
+                    ),
                     InboxEvent.source_id == source_id,
                     InboxEvent.bot_id == bot_id,
                 )
@@ -47,6 +53,10 @@ def decision_recipient(
             .where(
                 DecisionNotification.id == notification_id,
                 DecisionNotification.state == "pending",
+                or_(
+                    DecisionNotification.next_attempt_at.is_(None),
+                    DecisionNotification.next_attempt_at <= datetime.now(UTC),
+                ),
                 InboxEvent.source_id == source_id,
                 InboxEvent.bot_id == bot_id,
             )
@@ -61,7 +71,9 @@ def decision_recipient(
             raise ValueError("Invalid decision recipient")
         if claim:
             notification.state = "sending"
-        return DecisionRecipient(event.chat_id, submission.id, submission.status)
+        return DecisionRecipient(
+            event.chat_id, submission.id, submission.status, notification.reason_code
+        )
 
 
 def finish_decision(engine, notification_id: UUID, state: str) -> None:
@@ -100,6 +112,9 @@ async def deliver_decision(
         subject_id=recipient.chat_id,
     )
     if not permitted.allowed:
+        await asyncio.to_thread(
+            defer_decision, engine, notification_id, permitted.retry_after_ms
+        )
         return "rate_limited"
     recipient = await asyncio.to_thread(
         decision_recipient,
@@ -112,10 +127,14 @@ async def deliver_decision(
     if recipient is None:
         return "not_claimed"
     decision = "одобрена" if recipient.status == "approved" else "отклонена"
+    if recipient.reason_code and not recipient.reason_code.startswith("MODERATOR_"):
+        text = f"Заявка {recipient.submission_id} отклонена при проверке файла. Код причины: {recipient.reason_code}."
+    else:
+        text = f"Заявка {recipient.submission_id} {decision} модератором."
     try:
         result = await bot.send_message(
             chat_id=recipient.chat_id,
-            text=f"Заявка {recipient.submission_id} {decision} модератором.",
+            text=text,
         )
         if result is None:
             raise ValueError("MAX did not confirm delivery")
@@ -124,3 +143,16 @@ async def deliver_decision(
         return "unknown"
     await asyncio.to_thread(finish_decision, engine, notification_id, "sent")
     return "sent"
+
+
+def defer_decision(engine, notification_id: UUID, retry_after_ms: int):
+    with Session(engine) as session, session.begin():
+        row = session.execute(
+            select(DecisionNotification)
+            .where(DecisionNotification.id == notification_id)
+            .with_for_update()
+        ).scalar_one()
+        if row.state == "pending":
+            row.next_attempt_at = datetime.now(UTC) + timedelta(
+                milliseconds=max(1, retry_after_ms)
+            )

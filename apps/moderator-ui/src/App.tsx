@@ -16,7 +16,7 @@ interface Detail extends Submission {
 interface Page { items: Submission[]; next_cursor: string | null }
 const statuses: Record<string, string> = {
   awaiting_consent: 'Ожидает согласия', validating: 'Ожидает проверки файла',
-  moderating: 'Автоматическая проверка', review_required: 'Ручная проверка',
+  processing_failed: 'Технический сбой обработки', moderating: 'Автоматическая проверка', review_required: 'Ручная проверка',
   approved: 'Одобрено', rejected: 'Отклонено',
 }
 const messages: Record<string, string> = {

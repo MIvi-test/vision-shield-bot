@@ -1,4 +1,5 @@
 import asyncio
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -37,6 +38,7 @@ async def test_moderation_creates_one_decision_notification(
         version=version,
         decision=decision,
         reason=reason,
+        internal_comment="Синтетическое пояснение" if reason else None,
     )
     with Session(db_engine) as session:
         notification = session.scalars(select(DecisionNotification)).one()
@@ -55,6 +57,14 @@ async def test_moderation_creates_one_decision_notification(
         == "rate_limited"
     )
     bot.send_message.assert_not_awaited()
+    assert pending_decisions(db_engine, source_id="domain", bot_id=1001) == []
+    with Session(db_engine) as session, session.begin():
+        notification = session.execute(
+            select(DecisionNotification).where(
+                DecisionNotification.id == notification_id
+            )
+        ).scalar_one()
+        notification.next_attempt_at = datetime.now(UTC) - timedelta(seconds=1)
     assert (
         await deliver_decision(
             bot, db_engine, limiter, notification_id, source_id="domain", bot_id=1001

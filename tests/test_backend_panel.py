@@ -109,7 +109,16 @@ def test_decision_api_requires_origin_csrf_and_current_version(panel):
         "PUBLICATION_UNKNOWN",
     ]
     stale = client.post(path, json=payload, headers=headers)
-    assert stale.status_code == 409 and stale.json()["code"] == "conflict"
+    assert stale.status_code == 409 and stale.json()["code"] == "version_conflict"
+    current = client.get(f"/api/submissions/{submission_id}").json()
+    unavailable = client.post(
+        path,
+        json={"version": current["version"], "decision": "approve"},
+        headers=headers,
+    )
+    assert (
+        unavailable.status_code == 409 and unavailable.json()["code"] == "invalid_state"
+    )
 
 
 def test_decision_api_rejects_bad_payload_and_non_moderator(panel):

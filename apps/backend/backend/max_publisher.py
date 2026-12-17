@@ -2,12 +2,13 @@
 
 import asyncio
 import json
+from datetime import UTC, datetime
 
 import aiohttp
 from maxapi.enums import UploadType
 from maxapi.types import AttachmentUpload
 from maxapi.types.attachments.upload import AttachmentPayload
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from backend.database import InboxEvent, PublicationOperation, Submission
@@ -25,6 +26,10 @@ def pending_publications(engine, *, source_id: str, bot_id: int, limit: int = 10
                 .join(InboxEvent, InboxEvent.id == Submission.source_inbox_event_id)
                 .where(
                     PublicationOperation.state == "pending",
+                    or_(
+                        PublicationOperation.next_attempt_at.is_(None),
+                        PublicationOperation.next_attempt_at <= datetime.now(UTC),
+                    ),
                     InboxEvent.source_id == source_id,
                     InboxEvent.bot_id == bot_id,
                 )
@@ -78,7 +83,7 @@ class MaxPublisher:
         self.chat_id = chat_id
         self.upload_hosts = upload_hosts
 
-    async def send(self, attempt: PublicationAttempt) -> str:
+    async def prepare(self, attempt: PublicationAttempt) -> AttachmentUpload:
         image = await asyncio.to_thread(
             read_preview,
             self.client,
@@ -91,11 +96,15 @@ class MaxPublisher:
         attachment = AttachmentUpload(
             type=UploadType.IMAGE, payload=AttachmentPayload(token=token)
         )
-        # MAX may need time to process an uploaded attachment.
-        await asyncio.sleep(2)
+        return attachment
+
+    async def send_prepared(self, attachment: AttachmentUpload) -> str:
         result = await self.bot.send_message(
             chat_id=self.chat_id, attachments=[attachment]
         )
         if result is None or result.message.body is None:
             raise ValueError("MAX did not confirm the post")
         return result.message.body.mid
+
+    async def send(self, attempt: PublicationAttempt) -> str:
+        return await self.send_prepared(await self.prepare(attempt))

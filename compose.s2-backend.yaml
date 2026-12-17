@@ -33,15 +33,22 @@ services:
     environment:
       <<: *s2-common
       BACKEND_CAMPAIGN_ID: ${BACKEND_CAMPAIGN_ID:?Set BACKEND_CAMPAIGN_ID}
-    depends_on:
+    depends_on: !override
+      migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
 
   dispatcher:
     environment: *s2-common
+    depends_on: !override
+      migrate: {condition: service_completed_successfully}
+      rabbitmq: {condition: service_healthy}
+      rabbitmq-init: {condition: service_completed_successfully}
 
   notifier:
     environment: *s2-common
-    depends_on:
+    depends_on: !override
+      migrate: {condition: service_completed_successfully}
+      rabbitmq: {condition: service_healthy}
       redis: {condition: service_healthy}
 
   backend:

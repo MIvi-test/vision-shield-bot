@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from functools import partial
@@ -116,8 +117,9 @@ def run_media_dispatcher() -> None:
         # The dispatcher role has no queue-declare permissions in vhost pipeline.
         channel.confirm_delivery()
         while True:
-            connection.process_data_events(time_limit=0.5)
-            dispatch_media_one(engine, channel)
+            connection.process_data_events(time_limit=0)
+            if not dispatch_media_one(engine, channel):
+                connection.process_data_events(time_limit=0.5)
     finally:
         if connection is not None and connection.is_open:
             connection.close()
@@ -190,34 +192,67 @@ async def run(role: str) -> None:
             queue = queue_name(store.source_id, store.bot_id)
             connection, channel = await call(connect, queue)
             print(f"{role} ready", flush=True)
+            deferred = {}
             while True:
                 await call(connection.process_data_events)
                 if role == "dispatcher":
                     if not await call(dispatch_one, engine, channel, store):
                         await asyncio.sleep(0.5)
                 else:
-                    method, _, body = await call(
-                        channel.basic_get, queue, auto_ack=False
+                    ready = next(
+                        (
+                            tag
+                            for tag, (_, when) in deferred.items()
+                            if when <= time.monotonic()
+                        ),
+                        None,
                     )
-                    if method is None:
-                        await asyncio.sleep(0.5)
-                        continue
-                    try:
-                        event_id = parse_notification(body)
-                    except ValueError, TypeError, KeyError:
-                        await call(
-                            channel.basic_reject, method.delivery_tag, requeue=False
+                    if ready is not None:
+                        event_id, _ = deferred.pop(ready)
+                        delivery_tag = ready
+                    else:
+                        if len(deferred) >= 1000:
+                            await asyncio.sleep(
+                                min(
+                                    0.5,
+                                    max(
+                                        0,
+                                        min(when for _, when in deferred.values())
+                                        - time.monotonic(),
+                                    ),
+                                )
+                            )
+                            continue
+                        method, _, body = await call(
+                            channel.basic_get, queue, auto_ack=False
                         )
-                        print("Invalid notification rejected", flush=True)
-                        continue
+                        if method is None:
+                            delay = min(
+                                (
+                                    max(0, when - time.monotonic())
+                                    for _, when in deferred.values()
+                                ),
+                                default=0.5,
+                            )
+                            await asyncio.sleep(min(0.5, delay))
+                            continue
+                        delivery_tag = method.delivery_tag
+                        try:
+                            event_id = parse_notification(body)
+                        except ValueError, TypeError, KeyError:
+                            await call(
+                                channel.basic_reject, delivery_tag, requeue=False
+                            )
+                            print("Invalid notification rejected", flush=True)
+                            continue
                     delay_ms = await notify(bot, store, event_id, limiter)
                     if delay_ms:
-                        await asyncio.sleep(min(delay_ms / 1000, 1))
-                        await call(
-                            channel.basic_nack, method.delivery_tag, requeue=True
+                        deferred[delivery_tag] = (
+                            event_id,
+                            time.monotonic() + delay_ms / 1000,
                         )
                         continue
-                    await call(channel.basic_ack, method.delivery_tag)
+                    await call(channel.basic_ack, delivery_tag)
         finally:
             await bot.close_session()
             if connection is not None and connection.is_open:

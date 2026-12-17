@@ -202,7 +202,7 @@ class Submission(Base):
         CheckConstraint("version >= 1", name="ck_submission_version"),
         CheckConstraint(
             "status IN ('awaiting_consent', 'validating', 'moderating', "
-            "'review_required', 'approved', 'rejected')",
+            "'review_required', 'approved', 'rejected', 'processing_failed')",
             name="ck_submission_status",
         ),
         CheckConstraint(
@@ -217,6 +217,10 @@ class Submission(Base):
     campaign_id: Mapped[UUID] = mapped_column(
         ForeignKey("campaigns.id"), nullable=False
     )
+    fetch_attempts: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
+    next_fetch_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     consent_id: Mapped[UUID | None] = mapped_column(Uuid)
     source_inbox_event_id: Mapped[UUID] = mapped_column(
         ForeignKey("max_inbox_events.id"), unique=True, nullable=False
@@ -257,6 +261,7 @@ class AuditEvent(Base):
     reason_code: Mapped[str | None] = mapped_column(String(64))
     actor: Mapped[str] = mapped_column(String(16), nullable=False)
     actor_id: Mapped[UUID | None] = mapped_column(Uuid)
+    internal_comment: Mapped[str | None] = mapped_column(String(1000))
 
 
 class MediaOperation(Base):
@@ -324,6 +329,8 @@ class DecisionNotification(Base):
     submission_id: Mapped[UUID] = mapped_column(
         ForeignKey("submissions.id"), unique=True, nullable=False
     )
+    reason_code: Mapped[str | None] = mapped_column(String(64))
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     state: Mapped[str] = mapped_column(String(16), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
@@ -343,6 +350,10 @@ class PublicationOperation(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
+    preparation_attempts: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     message_id: Mapped[str | None] = mapped_column(String(256))
 
 
