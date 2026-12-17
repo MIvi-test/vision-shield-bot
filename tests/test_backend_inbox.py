@@ -1,7 +1,5 @@
 import asyncio
-import os
 from pathlib import Path
-from uuid import uuid4
 
 import httpx
 import pytest
@@ -12,9 +10,10 @@ from alembic.migration import MigrationContext
 from backend.database import Base, InboxEvent
 from backend.durable_polling import DurablePollingBot
 from backend.inbox import InboxStore, ReceivedMessage, normalize_message
+from backend_test_database import db_engine as db_engine
 from max_emulator import LOCAL_TOKEN
 from maxapi import Bot
-from sqlalchemy import create_engine, func, select, text
+from sqlalchemy import func, select
 from sqlalchemy.exc import DataError
 from sqlalchemy.orm import Session
 from test_backend_bot import emulator_url as emulator_url
@@ -23,31 +22,6 @@ from test_backend_bot import emulator_url as emulator_url
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
-
-
-@pytest.fixture
-def db_engine():
-    url = os.getenv("BACKEND_TEST_DATABASE_URL")
-    if not url:
-        pytest.skip("Нужен BACKEND_TEST_DATABASE_URL для PostgreSQL-интеграции")
-    admin = create_engine(url, hide_parameters=True)
-    schema = "test_" + uuid4().hex
-    with admin.begin() as connection:
-        connection.execute(text(f'CREATE SCHEMA "{schema}"'))
-    engine = create_engine(
-        url, connect_args={"options": f"-csearch_path={schema}"}, hide_parameters=True
-    )
-    config = Config(str(Path(__file__).parents[1] / "apps/backend/alembic.ini"))
-    try:
-        with engine.begin() as connection:
-            config.attributes["connection"] = connection
-            command.upgrade(config, "head")
-        yield engine
-    finally:
-        engine.dispose()
-        with admin.begin() as connection:
-            connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
-        admin.dispose()
 
 
 def message(mid="one"):

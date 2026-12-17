@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from backend.database import InboxEvent, MediaAsset, Submission
 from backend.fetcher import FetchError, download_submission_attachment
 from backend.lifecycle import system_transition
+from backend.max_endpoints import MockOrigin
 from backend.media_intake import quarantine_key, register_quarantined
 
 
@@ -125,6 +126,7 @@ async def quarantine_submission(
     source_id: str,
     bot_id: int,
     allowed_hosts: frozenset[str],
+    emulator_origin: MockOrigin | None = None,
 ) -> str:
     """Use a DB advisory lock; each attempt gets a unique immutable object key."""
     lock_id = int.from_bytes(submission_id.bytes[:8], "big", signed=True)
@@ -169,6 +171,7 @@ async def quarantine_submission(
                     source_id=source_id,
                     bot_id=bot_id,
                     allowed_hosts=allowed_hosts,
+                    emulator_origin=emulator_origin,
                 )
                 temporary.seek(0)
                 await asyncio.to_thread(

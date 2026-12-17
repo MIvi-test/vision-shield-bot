@@ -72,6 +72,13 @@ direct-режим запрещён: используйте broker и notifier. �
 сохранения данных счётчики обнуляются. Дополнение Compose включает Redis для
 бота, notifier и publisher.
 
+Проверка с файловым эмулятором S2-12/S2-13 описана в
+[результате интеграции](../../docs/results/s2-backend-emulator.md).
+Fetcher, publisher и notifier решений поддерживают `MAX_MODE=mock` с единственным
+разрешённым origin из `MAX_API_BASE_URL`. В `polling` остаются обязательными
+HTTPS allowlist и публичные IP. Это проверка адаптера с golden media result;
+полная приёмка с настоящим worker, MinIO и брокером ещё требуется.
+
 `compose.s2-backend.yaml` рассчитан на Compose S2-01 из актуального `develop`:
 он добавляет fetcher, media dispatcher/results, publisher и уведомления о решении,
 а также переключает бот и доставку на реальный MAX. Для запуска требуется

@@ -62,7 +62,10 @@ async def test_publisher_reads_sanitized_and_sends_only_confirmed_post(monkeypat
     )
     bot.get_upload_url.assert_awaited_once_with(UploadType.IMAGE)
     upload.assert_awaited_once_with(
-        "https://upload.example.org/x", image, allowed_hosts=publisher.upload_hosts
+        "https://upload.example.org/x",
+        image,
+        allowed_hosts=publisher.upload_hosts,
+        emulator_origin=None,
     )
     assert bot.send_message.await_args.kwargs["chat_id"] == 123
     assert bot.send_message.await_args.kwargs["attachments"][0].type == UploadType.IMAGE
