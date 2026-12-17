@@ -296,6 +296,110 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /submissions/{submission_id}/preview:
+    get:
+      tags: [submissions]
+      operationId: getSubmissionPreview
+      summary: Очищенное изображение для модерации (проект S2-06)
+      description: >-
+        Проект для согласования с Dev4. Только moderator/admin; изображение
+        возвращается через Backend из sanitized после проверки размера и SHA-256,
+        без выдачи URL оригинала. Доступность зависит от настройки хранилища.
+      x-required-role: moderator
+      parameters:
+        - $ref: '#/components/parameters/SubmissionId'
+      responses:
+        '200':
+          description: Очищенный JPEG.
+          headers:
+            Cache-Control:
+              schema: {type: string, const: no-store}
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          description: Хранилище недоступно или изображение не прошло проверку.
+
+  /submissions/{submission_id}/decision:
+    post:
+      tags: [submissions]
+      operationId: decideSubmission
+      summary: Решение модератора (проект S2-06)
+      description: >-
+        Проект контракта для согласования с Dev4. Требуются роль moderator/admin,
+        действительная cookie, разрешённый Origin и CSRF. Решение принимается
+        только по текущей версии заявки с очищенным изображением.
+      x-required-role: moderator
+      parameters:
+        - $ref: '#/components/parameters/SubmissionId'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version, decision]
+              properties:
+                version: {type: integer, minimum: 1}
+                decision: {type: string, enum: [approve, reject]}
+                internal_comment:
+                  type: [string, "null"]
+                  minLength: 1
+                  maxLength: 1000
+                  description: Внутренний комментарий, обязателен для MODERATOR_REJECTED_OTHER. Не выдаётся в пользовательских сообщениях и истории панели.
+                reason:
+                  type: [string, 'null']
+                  enum: [MODERATOR_REJECTED_OFF_TOPIC, MODERATOR_REJECTED_PROHIBITED, MODERATOR_REJECTED_LOW_QUALITY, MODERATOR_REJECTED_OTHER, null]
+              allOf:
+                - if:
+                    required: [reason]
+                    properties:
+                      reason: {const: MODERATOR_REJECTED_OTHER}
+                  then:
+                    required: [internal_comment]
+                    properties:
+                      internal_comment: {type: string, minLength: 1, maxLength: 1000, pattern: '\S'}
+              oneOf:
+                - properties:
+                    decision: {const: approve}
+                    reason: {type: 'null'}
+                - required: [reason]
+                  properties:
+                    decision: {const: reject}
+                    reason: {type: string}
+      responses:
+        '200':
+          description: Решение сохранено; при одобрении создана операция публикации.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, version]
+                properties:
+                  status: {type: string, enum: [approved, rejected]}
+                  version: {type: integer, minimum: 2}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: version_conflict — устаревшая версия; invalid_state — решение недоступно в текущем состоянии.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
 components:
   securitySchemes:
     cookieAuth:
@@ -340,6 +444,7 @@ components:
 
         - `awaiting_consent` — ждём согласия с правилами;
         - `validating` — идёт проверка файла (в спринте 1 только ожидание);
+        - `processing_failed` — технический сбой; требуется контролируемый перезапуск оператором;
         - `moderating` — файл очищен, работает автоматическая модерация;
         - `review_required` — нужно решение человека;
         - `approved` — одобрено;
@@ -347,6 +452,7 @@ components:
       enum:
         - awaiting_consent
         - validating
+        - processing_failed
         - moderating
         - review_required
         - approved
@@ -475,6 +581,28 @@ components:
                 - $ref: '#/components/schemas/Consent'
                 - type: 'null'
               description: '`null`, пока согласие не получено.'
+            publication:
+              description: Проект S2-11; состояние внешней публикации либо null.
+              oneOf:
+                - type: 'null'
+                - type: object
+                  required: [status, message_id]
+                  properties:
+                    status:
+                      type: string
+                      enum: [pending, sending, sent, preparation_failed, publication_unknown]
+                    message_id:
+                      type: [string, 'null']
+            decision_notification:
+              description: Проект S2-11; состояние уведомления пользователя либо null.
+              oneOf:
+                - type: 'null'
+                - type: object
+                  required: [status]
+                  properties:
+                    status:
+                      type: string
+                      enum: [pending, sending, sent, unknown]
             history:
               type: array
               description: От старых записей к новым.
@@ -502,9 +630,13 @@ components:
         - forbidden
         - csrf_failed
         - not_found
+        - conflict
+        - version_conflict
+        - invalid_state
         - validation_error
         - rate_limited
         - internal_error
+        - preview_unavailable
 
     Error:
       type: object
