@@ -714,3 +714,20 @@ Dev4; локальные тесты сами по себе не закрываю
 `media_results.invalid_result_diagnostic()` сохраняет digest, имя очереди и только
 корректные UUID event/operation/submission; прочие поля и заголовки не копируются.
 Это позволяет сверять диагностическую DLQ с БД без хранения недоверенного тела.
+
+
+### Интеграция Backend с реальными сервисами S2
+
+`tests/test_backend_pipeline.py` проверяет `quarantine_submission()`,
+`dispatch_media_one()`, `handle_delivery()` и `read_preview()` с PostgreSQL,
+MinIO и RabbitMQ, настоящими ролями и golden media result. Фикстура `intake`
+сохраняет согласие, получает исходное сообщение через тестовый объект SDK и
+скачивает PNG по HTTP. `result_event()` связывает контрактный результат с
+зарегистрированной операцией; `snapshot()` сверяет состояние и побочные записи
+при откате и повторе. `services` допустима только на одноразовом стенде.
+
+Команда `uv run --no-sync python infra/scripts/check_backend_pipeline.py`
+создаёт такой стенд и очищает его после прогона. Она добавлена в CI job
+`Pipeline Compose smoke`. БД-фикстура `tests/backend_test_database.py`
+создаёт и удаляет отдельную схему PostgreSQL.
+[Протокол и ограничения](../../docs/results/s2-backend-pipeline.md).

@@ -113,6 +113,8 @@ S1-11, проверка S1-13 и продуктовые решения S1-14 т�
 Промежуточная проверка адаптера Dev2 с файловым эмулятором:
 [Backend и S2-эмулятор](results/s2-backend-emulator.md). Она использует golden
 media result и не заменяет полную приёмку S2-10 с настоящими workers.
+Отдельно проверяются [Backend с MinIO и RabbitMQ](results/s2-backend-pipeline.md):
+настоящие роли, повторы, rollback, retry и DLQ с golden media result.
 
 S2-12–S2-17 принимаются локально на эмуляторе и тестовом клиенте.
 Сборка полного Backend и подключение к CI относятся к S2-10.
