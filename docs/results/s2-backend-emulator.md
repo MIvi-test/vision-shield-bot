@@ -80,5 +80,5 @@ S2-эмулятора. `BACKEND_PUBLICATION_CHAT_ID` должен указыва
 Списки `BACKEND_ATTACHMENT_HOSTS` и `BACKEND_MAX_UPLOAD_HOSTS` в mock не используются.
 Точки входа остаются `run_quarantine.py`, `run_publisher.py` и
 `run_decision_notifier.py`; последние две требуют общего enforced Redis-лимита.
-`compose.s2-backend.yaml` остаётся дополнением для реального тестового MAX;
-не используйте его для переключения стенда на эмулятор.
+Для запуска контейнеров в mock используйте
+[`compose.s2-emulator.yaml` и автоматический прогон](s2-backend-compose.md).

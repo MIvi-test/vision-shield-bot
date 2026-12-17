@@ -79,6 +79,9 @@ Fetcher, publisher и notifier решений поддерживают `MAX_MODE
 HTTPS allowlist и публичные IP. Это проверка адаптера с golden media result;
 полная приёмка с настоящим worker, MinIO и брокером ещё требуется.
 
+Для запуска этих процессов в mock есть `compose.s2-emulator.yaml` и
+[автоматический контейнерный прогон](../../docs/results/s2-backend-compose.md).
+
 `compose.s2-backend.yaml` рассчитан на Compose S2-01 из актуального `develop`:
 он добавляет fetcher, media dispatcher/results, publisher и уведомления о решении,
 а также переключает бот и доставку на реальный MAX. Для запуска требуется

@@ -115,3 +115,40 @@ def test_failure_collects_logs_cleans_only_own_project_and_returns_failure(
     assert "down" in calls[-1] and "--volumes" in calls[-1]
     for path in directory.iterdir():
         assert all(secret not in path.read_text() for secret in credentials)
+
+
+def test_s2_mock_runner_isolates_management_context_and_real_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from smoke_s2_backend import S2BackendSmoke
+
+    inherited = secrets.token_hex(24)
+    for key in (
+        "COMPOSE_FILE",
+        "COMPOSE_PROJECT_NAME",
+        "MAX_BOT_TOKEN",
+        "MAX_EMULATOR_MANAGEMENT_TOKEN",
+        "S2_EMULATOR_CONTEXT",
+        "BACKEND_PUBLICATION_CHAT_ID",
+        "MAX_SOURCE_ID",
+    ):
+        monkeypatch.setenv(key, inherited)
+    context = tmp_path / "s2-emulator"
+    (context / "apps/max-emulator").mkdir(parents=True)
+    (context / "apps/max-emulator/emulator_fixtures.py").touch()
+    work = tmp_path / "work"
+    work.mkdir()
+    smoke = S2BackendSmoke(work, tmp_path / "artifacts", context)
+    assert inherited not in smoke.environment.values()
+    assert inherited not in smoke.env_file.read_text()
+    assert smoke.env_file.stat().st_mode & 0o777 == 0o600
+    assert (
+        smoke.credentials["MAX_EMULATOR_MANAGEMENT_TOKEN"]
+        != smoke.credentials["MAX_EMULATOR_TOKEN"]
+    )
+    assert "MAX_BOT_TOKEN=" not in smoke.env_file.read_text()
+    assert f"S2_EMULATOR_CONTEXT={context}" in smoke.env_file.read_text()
+    assert smoke.command[-4:] == ["-p", smoke.project, "--profile", "s2-emulator"]
+
+    sample = "http://max-emulator:8080/uploadImage?r=ephemeral http://max-emulator:8080/uploaded-media/ephemeral"
+    assert "ephemeral" not in smoke.redact(sample)

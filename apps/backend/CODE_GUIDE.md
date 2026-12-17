@@ -731,3 +731,10 @@ MinIO и RabbitMQ, настоящими ролями и golden media result. Ф�
 `Pipeline Compose smoke`. БД-фикстура `tests/backend_test_database.py`
 создаёт и удаляет отдельную схему PostgreSQL.
 [Протокол и ограничения](../../docs/results/s2-backend-pipeline.md).
+
+
+`compose.s2-emulator.yaml` запускает отдельные процессы Fetcher, media dispatcher,
+consumer результатов, Publisher и notifier решений с mock MAX. Скрипт
+`infra/scripts/smoke_s2_backend.py` проверяет взаимодействие контейнеров через
+SDK, RabbitMQ, MinIO и HTTP API. Описание границы media и запуска приведено
+в [отчёте](../../docs/results/s2-backend-compose.md).

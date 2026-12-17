@@ -368,10 +368,23 @@ dispatcher и notifier: реальный MAX не ожидает здорово�
 
 ### Backend с файловым эмулятором Sprint 2
 
-Fetcher, publisher и notifier решений могут работать с S2-эмулятором в
-`MAX_MODE=mock`; ссылки допускаются только с origin `MAX_API_BASE_URL`.
-Порядок проверки, зависимости от PR #37 и границы результата описаны в
-[отчёте Backend](results/s2-backend-emulator.md). Дополнение
-`compose.s2-backend.yaml` предназначено для реального тестового MAX и
-переключает процессы в polling. Для mock запускайте отдельные точки входа с
-экспортированным окружением; полный стенд с media-worker ещё требует интеграции.
+`compose.s2-emulator.yaml` запускает контейнеры Backend в `MAX_MODE=mock`
+с файловым эмулятором S2. Для автоматического запуска на чистом стенде
+используйте `uv run --no-sync python infra/scripts/smoke_s2_backend.py`
+с `--emulator-context` и путём к checkout PR #37. Условия и границы проверки
+описаны в [результате контейнерного прогона](results/s2-backend-compose.md).
+
+Для ручного запуска задайте в локальном `.env` переменные S2-01, абсолютный
+путь `S2_EMULATOR_CONTEXT`, разные `MAX_EMULATOR_TOKEN` и
+`MAX_EMULATOR_MANAGEMENT_TOKEN`, отдельный `MAX_SOURCE_ID` и
+`BACKEND_PUBLICATION_CHAT_ID` созданного в эмуляторе канала. При заполненном
+`BACKEND_CAMPAIGN_ID` бот принимает заявки. Для создания кампании используйте
+`apps/backend/manage.py` после миграций, затем перезапустите bot с новой
+конфигурацией через `up -d bot`. Для каждого чистого эмулятора используйте
+новый `MAX_SOURCE_ID`.
+
+```bash
+docker compose -f compose.yaml -f compose.s2-emulator.yaml --profile s2-emulator up --build -d --wait
+```
+
+Для polling на выделенном тестовом боте используется `compose.s2-backend.yaml`.
