@@ -12,7 +12,8 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from backend.database import InboxEvent, PublicationOperation, Submission
-from backend.fetcher import PublicResolver, checked_url
+from backend.fetcher import attachment_connector, checked_attachment_url
+from backend.max_endpoints import MockOrigin
 from backend.preview import read_preview
 from backend.publication import PublicationAttempt
 
@@ -39,9 +40,15 @@ def pending_publications(engine, *, source_id: str, bot_id: int, limit: int = 10
         )
 
 
-async def upload_image(url: str, data: bytes, *, allowed_hosts: frozenset[str]) -> str:
-    checked_url(url, allowed_hosts)
-    connector = aiohttp.TCPConnector(resolver=PublicResolver(), use_dns_cache=False)
+async def upload_image(
+    url: str,
+    data: bytes,
+    *,
+    allowed_hosts: frozenset[str],
+    emulator_origin: MockOrigin | None = None,
+) -> str:
+    checked_attachment_url(url, allowed_hosts, emulator_origin)
+    connector = attachment_connector(emulator_origin)
     timeout = aiohttp.ClientTimeout(total=30)
     try:
         async with (
@@ -77,11 +84,20 @@ async def upload_image(url: str, data: bytes, *, allowed_hosts: frozenset[str]) 
 
 
 class MaxPublisher:
-    def __init__(self, bot, client, *, chat_id: int, upload_hosts: frozenset[str]):
+    def __init__(
+        self,
+        bot,
+        client,
+        *,
+        chat_id: int,
+        upload_hosts: frozenset[str],
+        emulator_origin: MockOrigin | None = None,
+    ):
         self.bot = bot
         self.client = client
         self.chat_id = chat_id
         self.upload_hosts = upload_hosts
+        self.emulator_origin = emulator_origin
 
     async def prepare(self, attempt: PublicationAttempt) -> AttachmentUpload:
         image = await asyncio.to_thread(
@@ -92,7 +108,12 @@ class MaxPublisher:
             expected_size=attempt.sanitized_size,
         )
         upload = await self.bot.get_upload_url(UploadType.IMAGE)
-        token = await upload_image(upload.url, image, allowed_hosts=self.upload_hosts)
+        token = await upload_image(
+            upload.url,
+            image,
+            allowed_hosts=self.upload_hosts,
+            emulator_origin=self.emulator_origin,
+        )
         attachment = AttachmentUpload(
             type=UploadType.IMAGE, payload=AttachmentPayload(token=token)
         )

@@ -67,6 +67,10 @@ uv run pytest
 
 ## Документация
 
+Развитие тестового MAX-стенда описано в [плане S2-12–S2-17](docs/max-emulator-plan.md).
+[Заготовки сценариев](tests/scenarios/max/README.md) включают ручной путь
+для S2-10, управляемые отказы и каталог тестовых файлов.
+
 - [Архитектура](docs/ARCHITECTURE.md) и [план задач](docs/sprints.md).
 - [Запуск и эксплуатация](docs/operations.md).
 - [Backend](apps/backend/README.md) и [эмулятор MAX](apps/max-emulator/README.md).

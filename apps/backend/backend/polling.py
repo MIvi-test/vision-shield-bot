@@ -3,13 +3,13 @@
 import asyncio
 import os
 from collections import OrderedDict
-from urllib.parse import urlsplit
 
 from maxapi import Bot
 from maxapi.client.default import DefaultConnectionProperties
 from maxapi.enums import ChatType, UpdateType
 from maxapi.types import MessageCreated
 
+from backend.max_endpoints import mock_api_url
 from backend.replies import choose_reply
 
 
@@ -63,18 +63,7 @@ class MockPollingBot:
 def create_mock_bot() -> Bot:
     if os.getenv("MAX_MODE", "mock") != "mock":
         raise ValueError("Этот процесс поддерживает только MAX_MODE=mock")
-    url = os.getenv("MAX_API_BASE_URL", "http://127.0.0.1:8081")
-    address = urlsplit(url)
-    if (
-        address.scheme != "http"
-        or address.hostname not in {"localhost", "127.0.0.1", "::1", "max-emulator"}
-        or address.username is not None
-        or address.password is not None
-        or address.path not in {"", "/"}
-        or address.query
-        or address.fragment
-    ):
-        raise ValueError("Укажите локальный HTTP-адрес эмулятора без пути")
+    url = mock_api_url()
     bot = Bot(
         token=os.getenv("MAX_EMULATOR_TOKEN", "local-emulator-token"),
         auto_requests=False,

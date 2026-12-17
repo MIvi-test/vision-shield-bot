@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MAX emulator scenario draft v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "id", "description", "target", "seed", "timeout_ms", "setup", "steps", "assertions"],
+  "properties": {
+    "version": { "const": 1 },
+    "id": { "type": "string", "pattern": "^(CI|EMU)-[0-9]{2}$" },
+    "description": { "type": "string", "minLength": 1 },
+    "target": { "enum": ["compose", "emulator"] },
+    "seed": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
+    "timeout_ms": { "$ref": "#/$defs/timeout" },
+    "setup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["user_id", "channel_id", "fixtures"],
+      "properties": {
+        "user_id": { "type": "integer", "minimum": 1002 },
+        "channel_id": { "type": "integer", "maximum": -1 },
+        "profile": { "enum": ["publication_timeout"] },
+        "fixtures": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*\\.[a-z0-9]+$" }
+        }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/step" }
+    },
+    "assertions": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/predicate" }
+    }
+  },
+  "$defs": {
+    "timeout": { "type": "integer", "minimum": 1, "maximum": 600000 },
+    "observation": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$" },
+    "predicate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["observation", "op", "value"],
+      "properties": {
+        "observation": { "$ref": "#/$defs/observation" },
+        "op": { "enum": ["eq", "ne", "gt", "gte", "lt", "lte"] },
+        "value": {}
+      }
+    },
+    "step": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["action"],
+          "properties": {
+            "action": {
+              "enum": [
+                "send_text", "send_photo", "accept_rules", "decide",
+                "fetch_preview", "replay_event", "observe",
+                "install_fault", "upload_photo", "publish_photo",
+                "interrupt_worker_before_ack", "restart_worker", "replay_media_result"
+              ]
+            },
+            "params": { "type": "object" },
+            "timeout_ms": { "$ref": "#/$defs/timeout" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["wait_for", "timeout_ms"],
+          "properties": {
+            "wait_for": { "$ref": "#/$defs/predicate" },
+            "timeout_ms": { "$ref": "#/$defs/timeout" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["parallel", "timeout_ms"],
+          "properties": {
+            "parallel": {
+              "type": "array",
+              "minItems": 2,
+              "items": { "$ref": "#/$defs/step" }
+            },
+            "timeout_ms": { "$ref": "#/$defs/timeout" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["finish_if"],
+          "properties": {
+            "finish_if": { "$ref": "#/$defs/predicate" }
+          }
+        }
+      ]
+    }
+  }
+}
