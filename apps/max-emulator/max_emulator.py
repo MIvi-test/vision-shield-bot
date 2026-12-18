@@ -3,10 +3,14 @@
 import os
 from collections.abc import Callable, Coroutine
 from contextlib import asynccontextmanager
+from pathlib import Path
 from secrets import compare_digest
 from typing import Annotated, Any
 from urllib.parse import urlsplit
 
+from emulator_fault_api import ProfileBodyLimit, fault_router
+from emulator_fault_store import encode_profile, load_profile
+from emulator_faults import Engine
 from emulator_management import management_router
 from emulator_max_api import bot_router, file_router
 from emulator_models import ErrorResponse, MaxError
@@ -75,6 +79,15 @@ def create_app(
     )
     if origin is None:
         raise ValueError("Set MAX_EMULATOR_PUBLIC_ORIGIN")
+    engine = Engine()
+    filename = os.getenv("MAX_EMULATOR_PROFILE")
+    path = Path(filename) if filename else None
+    if os.getenv("MAX_EMULATOR_LOAD_PROFILE") == "1":
+        if path is None:
+            raise ValueError("Set MAX_EMULATOR_PROFILE")
+        initial = load_profile(path)
+        encode_profile(initial)
+        engine.install(initial)
     state = State(witness_origin=witness)
     bot_auth = _authorization(expected_token, "EmulatorToken", "Authorization")
     management_auth = _authorization(
@@ -93,6 +106,8 @@ def create_app(
         lifespan=lifespan,
         responses={401: {"model": ErrorResponse}, 422: {"model": ErrorResponse}},
     )
+
+    app.add_middleware(ProfileBodyLimit)
 
     @app.exception_handler(MaxError)
     async def max_error_handler(request: Request, error: MaxError):
@@ -118,7 +133,9 @@ def create_app(
             status_code=422,
         )
 
-    app.include_router(bot_router(state, bot_auth, origin))
-    app.include_router(file_router(state, origin))
-    app.include_router(management_router(state, management_auth, origin))
+    app.include_router(bot_router(state, bot_auth, origin, engine))
+    app.include_router(file_router(state, origin, engine))
+    management = management_router(state, management_auth, origin)
+    management.include_router(fault_router(engine, path))
+    app.include_router(management)
     return app

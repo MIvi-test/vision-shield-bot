@@ -98,6 +98,7 @@ class State:
         clock: Callable[[], float] = time.monotonic,
         witness_origin: str | None = None,
     ) -> None:
+        self.active_faults = 0
         self.changed = asyncio.Condition()
         self.clock = clock
         self.witness_origin = witness_origin
@@ -115,11 +116,16 @@ class State:
         self.sequence = 0
 
     def reset(self) -> None:
-        if self.events.active_polls or self.uploads.receiving or self.fixtures.active:
+        if (
+            self.active_faults
+            or self.events.active_polls
+            or self.uploads.receiving
+            or self.fixtures.active
+        ):
             raise MaxError(
                 409,
                 "emulator.busy",
-                "Stop active polls and file transfers before resetting",
+                "Wait for active requests before resetting",
             )
         self.fixtures.close()
         self._clear()
