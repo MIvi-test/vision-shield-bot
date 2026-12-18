@@ -4,6 +4,7 @@ import asyncio
 import heapq
 from collections import deque
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from itertools import islice
 
@@ -158,9 +159,7 @@ class EventLog:
                 return {"updates": updates, "marker": cursor}
             if self.pending:
                 remaining = min(remaining, self.pending[0][0] - now)
-            try:
+            # Either a delivery became eligible or the polling window closed.
+            with suppress(TimeoutError):
                 await asyncio.wait_for(self.changed.wait(), remaining)
-            except TimeoutError:
-                # Either a delivery became eligible or the polling window closed.
-                pass
             now = self.clock()

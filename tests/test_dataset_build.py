@@ -82,7 +82,7 @@ def test_read_labels_skips_comments_and_keeps_notes(tmp_path: Path) -> None:
 def test_read_labels_reports_line_number(tmp_path: Path) -> None:
     path = tmp_path / "labels.txt"
     path.write_text("a.jpg | suitable\nb.jpg | forest\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="labels.txt:2"):
+    with pytest.raises(ValueError, match=r"labels\.txt:2"):
         read_labels(path)
 
 
@@ -134,5 +134,5 @@ def test_unlabeled_file_stops_the_build() -> None:
 
 
 def test_unknown_file_stops_the_build() -> None:
-    with pytest.raises(ValueError, match="нет в candidates.jsonl"):
+    with pytest.raises(ValueError, match=r"нет в candidates\.jsonl"):
         manifest_rows(CANDIDATES, labels((9, "suitable")), [], "nat")

@@ -20,7 +20,7 @@ from emulator_state import State, timestamp_ms, user
 from fastapi import APIRouter, Depends, Query, Request
 
 
-def management_router(state: State, authorize: Callable, origin: str) -> APIRouter:
+def management_router(state: State, authorize: Callable, origin: str) -> APIRouter:  # noqa: C901 - includes nested API handlers
     router = APIRouter(prefix="/__test__", dependencies=[Depends(authorize)])
 
     @router.get("/outgoing")

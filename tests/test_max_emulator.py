@@ -251,13 +251,14 @@ async def test_maxapi_history_time_range_over_http(monkeypatch):
         await create_channel(client, controls)
         first = timestamp + 1000
         last = first + 2000
-        for timestamp, label in (
+        for instant, label in (
             (first - 1000, "before"),
             (first, "from"),
             (first + 1000, "inside"),
             (last, "to"),
             (last + 1000, "after"),
         ):
+            timestamp = instant
             sent = await client.post(
                 "/messages", params={"chat_id": CHANNEL_ID}, json={"text": label}
             )
