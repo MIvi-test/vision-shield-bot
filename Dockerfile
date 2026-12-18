@@ -17,5 +17,8 @@ COPY apps/backend/ apps/backend/
 CMD ["uvicorn", "backend:create_app", "--factory", "--app-dir", "apps/backend", "--host", "0.0.0.0", "--port", "8000"]
 
 FROM runtime AS max-emulator
+USER root
+RUN install -d -o 10001 -g 10001 /var/lib/max-profile
+USER 10001:10001
 COPY apps/max-emulator/ apps/max-emulator/
 CMD ["uvicorn", "max_emulator:create_app", "--factory", "--app-dir", "apps/max-emulator", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]

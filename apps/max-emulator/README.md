@@ -31,6 +31,79 @@ uv run uvicorn max_emulator:create_app --factory --app-dir apps/max-emulator --h
 **EmulatorManagementToken** введите `MAX_EMULATOR_MANAGEMENT_TOKEN`.
 Затем выберите метод и нажмите **Try it out** и **Execute**.
 
+## Управляемые отказы S2-14
+
+Для проверки без ручной настройки запустите из корня репозитория
+
+```bash
+uv run --locked pytest -q tests/test_max_emulator_s2_14.py
+```
+
+Тесты сами запускают сервер на свободном порту `127.0.0.1`. Для чистого
+старта оставьте `MAX_EMULATOR_LOAD_PROFILE` выключенным.
+
+### Как проверить потерю ответа
+
+На отдельном пустом экземпляре [создайте канал −5001](#каналы-и-загрузка-фото-в-s2-12).
+В Swagger выполните `POST /__test__/faults` со следующим телом.
+
+```json
+{
+  "id": "lost-response",
+  "enabled": true,
+  "phase": "after_effect",
+  "match": {"operation": "send_message", "chat_id": -5001},
+  "max_triggers": 1,
+  "action": {"type": "timeout", "delay_ms": 5000}
+}
+```
+
+В терминале с экспортированным токеном Bot API отправьте один запрос.
+Если сервер занимает этот терминал, запустите его в фоне или передайте
+тот же токен во второй терминал через окружение.
+
+```bash
+curl -sS --max-time 1 'http://127.0.0.1:8081/messages?chat_id=-5001' \
+  -H "Authorization: $MAX_EMULATOR_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"Проверка публикации"}'
+```
+
+Ожидается таймаут curl (код выхода 28). Через пять секунд проверьте в Swagger
+`GET /__test__/faults/lost-response` и `GET /__test__/channels/-5001/messages`.
+Значения `matched` и `triggered` равны 1, в массиве `messages` есть один пост.
+Сохраните его `body.mid`.
+
+Выполните `PUT /__test__/faults/lost-response` с параметром `reset=true`
+и тем же JSON, заменив фазу на `before_effect`. Повторите команду один раз.
+После такого же таймаута и ожидания счётчики снова равны 1. В истории
+остался только прежний `mid`. Повтор без смены правила после исчерпания
+квоты создал бы второй пост. Для завершения удалите правило через
+`DELETE /__test__/faults/lost-response`, затем освободите его счётчики
+через `POST /__test__/faults/lost-response/reset`.
+
+### Сохранение и повторная загрузка
+
+[Контракт S2-14](FAULTS.md) описывает все действия, лимиты и пример YAML.
+`PUT /__test__/fault-profile` принимает весь профиль в JSON. Пропущенные
+списки правил и лимитов становятся пустыми.
+
+Для работы с диском при прямом запуске укажите `MAX_EMULATOR_PROFILE`
+с путём к YAML в существующем доступном для записи каталоге.
+Compose использует `/var/lib/max-profile/profile.yaml` в томе `max-profile`.
+Изменения через API живут в памяти. Запишите их командой
+`POST /__test__/fault-profile/save`, загрузите файл через
+`POST /__test__/fault-profile/reload`. Для чтения уже сохранённого файла
+при старте включите `MAX_EMULATOR_LOAD_PROFILE=1`. При ошибке стартовой
+загрузки процесс завершится, при ошибке reload продолжит работать старый профиль.
+
+Перезапуск очищает счётчики, окна и остатки токенов. Активное одноразовое
+правило после загрузки может сработать повторно. Для нового испытания
+с текущим профилем используйте `POST /__test__/fault-profile/reset`.
+До завершения запросов с правилами или лимитами сброс истории вернёт 409.
+Сброс истории через `DELETE /__test__/state` и сброс профиля независимы.
+Порядок смены источника при сбросе истории описан в [инструкции стенда](../../docs/operations.md#остановка-перезапуск-и-данные).
+
 ## Bot API и Management API
 
 SDK передаёт `Authorization` с токеном Bot API. Для запросов к
@@ -170,7 +243,7 @@ origin изолированного сервиса со служебным ма�
 uv run ruff check .
 uv run ruff format --check .
 uv run ty check
-uv run pytest tests/test_max_emulator.py tests/test_max_emulator_s2_13.py
+uv run --locked pytest tests/test_max_emulator*.py
 ```
 
 Тесты в `tests/test_max_emulator.py` проверяют polling, авторизацию,
@@ -179,6 +252,9 @@ uv run pytest tests/test_max_emulator.py tests/test_max_emulator_s2_13.py
 поднимают Uvicorn на свободном порту `127.0.0.1` и проверяют SDK-пути
 от получения обновления до текстового ответа и от upload до удаления
 поста. Версии зависимостей закреплены в `pyproject.toml` и `uv.lock`.
+
+Сценарии S2-13 проверяют файлы и доставку событий. Для S2-14 отдельно
+описаны [наблюдения и границы приёмки](../../docs/results/s2-14-max-emulator-faults.md).
 
 **S1-05 выполнена Dev1 — Ильёй:** реализация и SDK/контрактные тесты вошли
 в PR #7 (`5a4ac7a`), где зафиксированы 18 проходящих тестов. Выполненная
