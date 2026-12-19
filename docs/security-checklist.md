@@ -14,7 +14,7 @@ session, access control, validation и ошибок; [API Security Top 10 2023](
 | Нет данных без сессии | test_backend_panel.py; через Caddy 401 до входа |
 | Organizer не читает модераторские данные, admin может | test_expired_disabled_and_role_checks |
 | Нет пароля по умолчанию / публичной регистрации | create_account.py с явным паролем; нет registration route |
-| Соль и scrypt; upgrade старого development-хеша | test_legacy_development_hash_is_upgraded_on_successful_login |
+| Соль и scrypt с текущими параметрами | test_login_rejects_outdated_development_hash |
 | Чужой/пустой Origin отклоняется, Referer fallback работает | test_origin_fail_closed, test_referer_fallback_and_rotation |
 | Неудачные входы ограничены между процессами | test_login_failures_share_throttle_across_instances |
 | Cookie HttpOnly/Strict/Path=/api, срок 8 часов, без sliding | test_sessions_cookie_logout_and_no_sliding_expiry |

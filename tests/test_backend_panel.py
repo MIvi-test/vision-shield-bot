@@ -13,7 +13,7 @@ from backend.inbox import InboxStore
 from backend.passwords import password_hash, token_hash
 from backend.submissions import register_campaign
 from fastapi.testclient import TestClient
-from sqlalchemy import select, update
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 from test_backend_inbox import db_engine as db_engine
 from test_backend_submissions import receive
@@ -291,7 +291,7 @@ def test_not_found_and_generic_server_error(panel, monkeypatch):
     assert "sensitive" not in response.text
 
 
-def test_legacy_development_hash_is_upgraded_on_successful_login(panel):
+def test_login_rejects_outdated_development_hash(panel):
     _, password, engine = panel
     salt = secrets.token_hex(16)
     digest = hashlib.scrypt(
@@ -301,7 +301,6 @@ def test_legacy_development_hash_is_upgraded_on_successful_login(panel):
         session.execute(
             update(PanelAccount).values(password_hash=f"scrypt16384${salt}${digest}")
         )
-    assert login(panel).status_code == 200
-    with Session(engine) as session:
-        saved = session.scalars(select(PanelAccount)).one()
-        assert saved.password_hash.startswith("scrypt16384p5$")
+    response = login(panel)
+    assert response.status_code == 401
+    assert response.json()["code"] == "invalid_credentials"

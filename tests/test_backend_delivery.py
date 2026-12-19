@@ -9,7 +9,7 @@ from backend import delivery
 from backend.database import InboxEvent, ReplyOutbox
 from backend.delivery import dispatch_one, notify, parse_notification, queue_name
 from backend.inbox import InboxStore
-from max_emulator import LOCAL_TOKEN
+from emulator_support import BOT_TOKEN, MANAGEMENT_HEADERS, add_user, send_events
 from maxapi import Bot
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -147,17 +147,16 @@ def test_queue_is_stable_and_scoped():
 @pytest.mark.anyio
 async def test_notifier_with_real_sdk_and_emulator(db_engine, emulator_url):
     store, event_id = intake(db_engine)
-    bot = Bot(token=LOCAL_TOKEN, auto_requests=False)
+    bot = Bot(token=BOT_TOKEN, auto_requests=False)
     bot.set_api_url(emulator_url)
     try:
         async with httpx.AsyncClient(
-            base_url=emulator_url, headers={"Authorization": LOCAL_TOKEN}
+            base_url=emulator_url, headers=MANAGEMENT_HEADERS
         ) as client:
-            (
-                await client.post(
-                    "/__test__/messages", json={"user_id": 2001, "text": "/start"}
-                )
-            ).raise_for_status()
+            await add_user(client)
+            await send_events(
+                client, {"type": "message_created", "user_id": 2001, "text": "/start"}
+            )
             await bot.get_me()
             await notify(bot, store, event_id)
             await notify(bot, store, event_id)

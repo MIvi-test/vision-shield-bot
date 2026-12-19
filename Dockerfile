@@ -18,4 +18,4 @@ CMD ["uvicorn", "backend:create_app", "--factory", "--app-dir", "apps/backend", 
 
 FROM runtime AS max-emulator
 COPY apps/max-emulator/ apps/max-emulator/
-CMD ["uvicorn", "max_emulator:create_app", "--factory", "--app-dir", "apps/max-emulator", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["uvicorn", "max_emulator:create_app", "--factory", "--app-dir", "apps/max-emulator", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]

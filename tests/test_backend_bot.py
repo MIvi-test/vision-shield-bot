@@ -1,11 +1,14 @@
-import asyncio
-import socket
-
 import httpx
 import pytest
-import uvicorn
 from backend.polling import MockPollingBot, create_mock_bot
-from max_emulator import LOCAL_TOKEN, create_app
+from emulator_support import (
+    BOT_TOKEN,
+    MANAGEMENT_HEADERS,
+    add_user,
+    live_emulator,
+    send_events,
+    upload_fixture,
+)
 from maxapi import Bot
 
 
@@ -16,46 +19,32 @@ def anyio_backend():
 
 @pytest.fixture
 async def emulator_url():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        server = uvicorn.Server(
-            uvicorn.Config(
-                create_app(token=LOCAL_TOKEN), log_level="error", lifespan="off"
-            )
-        )
-        task = asyncio.create_task(server.serve(sockets=[sock]))
-        try:
-            async with asyncio.timeout(5):
-                while not server.started:
-                    if task.done():
-                        await task
-                    await asyncio.sleep(0.01)
-            yield f"http://127.0.0.1:{sock.getsockname()[1]}"
-        finally:
-            server.should_exit = True
-            await asyncio.wait_for(task, 5)
+    async with live_emulator() as origin:
+        yield origin
 
 
 @pytest.mark.anyio
 async def test_bot_answers_commands_photo_and_repeated_batch(emulator_url):
-    bot = Bot(token=LOCAL_TOKEN, auto_requests=False)
+    bot = Bot(token=BOT_TOKEN, auto_requests=False)
     bot.set_api_url(emulator_url)
     adapter = MockPollingBot(bot)
     try:
         async with httpx.AsyncClient(
-            base_url=emulator_url, headers={"Authorization": LOCAL_TOKEN}
+            base_url=emulator_url, headers=MANAGEMENT_HEADERS
         ) as client:
+            await add_user(client, 2001)
+            await add_user(client, 2002)
+            file_id = await upload_fixture(client)
             inputs = [
                 {"user_id": 2001, "text": "/start"},
                 {"user_id": 2002, "text": "/help"},
-                {"user_id": 2001, "photo": True},
+                {"user_id": 2001, "file_id": file_id},
                 {"user_id": 2002, "text": "hello"},
                 {"user_id": 2001, "text": "/start"},
             ]
-            for content in inputs:
-                (
-                    await client.post("/__test__/messages", json=content)
-                ).raise_for_status()
+            await send_events(
+                client, *({"type": "message_created", **content} for content in inputs)
+            )
             marker = await adapter.poll_once(0, timeout=0)
             assert marker == 5
             # Replay the batch: no second reply for the same message IDs.
@@ -80,6 +69,14 @@ async def test_bot_answers_commands_photo_and_repeated_batch(emulator_url):
 def test_rejects_unimplemented_modes(monkeypatch, mode):
     monkeypatch.setenv("MAX_MODE", mode)
     with pytest.raises(ValueError, match="MAX_MODE=mock"):
+        create_mock_bot()
+
+
+def test_backend_requires_explicit_emulator_token(monkeypatch):
+    monkeypatch.setenv("MAX_MODE", "mock")
+    monkeypatch.setenv("MAX_API_BASE_URL", "http://127.0.0.1:8081")
+    monkeypatch.delenv("MAX_EMULATOR_TOKEN", raising=False)
+    with pytest.raises(ValueError, match="MAX_EMULATOR_TOKEN"):
         create_mock_bot()
 
 
