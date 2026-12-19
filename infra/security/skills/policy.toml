@@ -1,0 +1,12 @@
+schema = 1
+scanner_version = "2.13.8"
+blocked_categories = [
+    "Prompt Injection",
+    "Data Exfiltration",
+    "Privilege Escalation",
+    "Server-Side Request Forgery",
+    "System Prompt Leakage",
+    "Agent Snooping",
+]
+# Match one finding on one exact version of a file. See README.md.
+exceptions = []
