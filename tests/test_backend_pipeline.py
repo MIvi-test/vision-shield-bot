@@ -6,6 +6,7 @@ import logging
 import os
 import secrets
 import time
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
@@ -14,6 +15,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4, uuid5
 
 import pika
+import psycopg
 import pytest
 from backend.database import (
     AuditEvent,
@@ -29,15 +31,17 @@ from backend.database import (
 from backend.delivery import dispatch_media_one
 from backend.inbox import InboxStore, ReceivedMessage
 from backend.max_endpoints import configured_mock_origin
+from backend.media_intake import quarantine_key
 from backend.media_results import handle_delivery, load_validators, validate_result
 from backend.moderation import DecisionConflict, decide_submission
 from backend.preview import read_preview
-from backend.quarantine import object_client, quarantine_submission
+from backend.quarantine import object_client, quarantine_lock_id, quarantine_submission
+from backend.quarantine_gc import collect
 from backend.submissions import register_campaign
 from backend_test_database import db_engine as db_engine
 from botocore.exceptions import ClientError
 from maxapi.enums import ChatType
-from sqlalchemy import func, select
+from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.orm import Session
 
 FIXTURES = Path(__file__).parent / "fixtures/backend/s2-adapter"
@@ -66,7 +70,7 @@ def services():
                 else f"MINIO_{role.upper()}_PASSWORD"
             ],
         )
-        for role in ("admin", "fetch", "media", "publisher", "api")
+        for role in ("admin", "fetch", "media", "publisher", "api", "gc")
     }
     connections = []
     channels = {}
@@ -153,6 +157,10 @@ def source(monkeypatch):
 
 @pytest.fixture
 async def intake(db_engine, services, source):
+    return await start_intake(db_engine, services, source)
+
+
+async def start_intake(db_engine, services, source):
     clients, channels = services
     origin, requests = source
     with Session(db_engine) as session, session.begin():
@@ -575,3 +583,89 @@ async def test_invalid_result_deadletters_digest_without_raw_body(
         .method.message_count
         == 0
     )
+
+
+async def test_quarantine_gc_on_disposable_stack(services, source):
+    clients, _ = services
+    storage = clients["gc"]
+    # Only the disposable project has the migrated public schema and GC grants.
+    engine = create_engine(
+        os.environ["BACKEND_TEST_DATABASE_URL"], hide_parameters=True
+    )
+    try:
+        registered, photo = await start_intake(engine, services, source)
+        duplicate, outcome = await photo()
+        assert outcome == "duplicate"
+        with psycopg.connect(
+            host=engine.url.host,
+            port=engine.url.port,
+            dbname=engine.url.database,
+            user="pipeline_gc",
+            password=os.environ["POSTGRES_GC_PASSWORD"],
+            autocommit=True,
+        ) as db:
+            assert db.execute("SHOW transaction_read_only").fetchone() == ("on",)
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                db.execute("SELECT event FROM media_outbox")
+            assert db.execute(
+                "SELECT has_table_privilege('submissions', 'UPDATE')"
+            ).fetchone() == (False,)
+            bucket = "quarantine"
+            key = storage.list_objects_v2(
+                Bucket=bucket, Prefix=f"submissions/{duplicate}/"
+            )["Contents"][0]["Key"]
+            for method, kwargs in (
+                ("get_object", {"Bucket": bucket, "Key": key}),
+                ("put_object", {"Bucket": bucket, "Key": key, "Body": b"test"}),
+                ("list_objects_v2", {"Bucket": "sanitized"}),
+                ("delete_object", {"Bucket": "sanitized", "Key": key}),
+                ("delete_object", {"Bucket": bucket, "Key": "unrelated"}),
+            ):
+                with pytest.raises(ClientError) as denied:
+                    getattr(storage, method)(**kwargs)
+                assert denied.value.response["Error"]["Code"] == "AccessDenied"
+            for owner in (registered, uuid4()):
+                clients["fetch"].put_object(
+                    Bucket=bucket, Key=quarantine_key(owner, uuid4()), Body=b"test"
+                )
+            now = datetime.now(UTC)
+            later = now + timedelta(hours=49)
+            assert collect(db, storage, now=now, apply=True).candidates == 0
+            preview = collect(db, storage, now=later)
+            assert preview.scanned == 4 and preview.candidates == 1
+            assert preview.attempted == preview.deleted == 0
+            with engine.begin() as writer:
+                writer.execute(
+                    text("SELECT pg_advisory_xact_lock(:id)"),
+                    {"id": quarantine_lock_id(duplicate)},
+                )
+                assert collect(db, storage, now=later, apply=True).attempted == 0
+                writer.execute(text("SELECT pg_advisory_xact_lock(218, 1)"))
+                assert collect(db, storage, now=later, apply=True).busy
+            # Check each guard in isolation, restoring the real records between runs.
+            with Session(engine, expire_on_commit=False) as session:
+                asset = session.scalars(select(MediaAsset)).one()
+                outbox = session.scalars(select(MediaOutbox)).one()
+                operation = session.scalars(select(MediaOperation)).one()
+                submission = session.get(Submission, duplicate)
+                assert submission is not None
+                for row, field, value in (
+                    (asset, "quarantine_key", key),
+                    (outbox, "event", {"payload": {"source": {"key": key}}}),
+                    (operation, "submission_id", duplicate),
+                    (submission, "status", "validating"),
+                ):
+                    original = getattr(row, field)
+                    setattr(row, field, value)
+                    session.commit()
+                    assert collect(db, storage, now=later, apply=True).attempted == 0
+                    setattr(row, field, original)
+                    session.commit()
+            report = collect(db, storage, now=later, apply=True)
+            assert report.attempted == report.deleted == 1
+            assert collect(db, storage, now=later, apply=True).attempted == 0
+            remaining = storage.list_objects_v2(Bucket=bucket, Prefix="submissions/")
+            assert len(remaining["Contents"]) == 3
+            assert key not in {item["Key"] for item in remaining["Contents"]}
+    finally:
+        engine.dispose()

@@ -19,7 +19,9 @@ def main():
         for k, v in os.environ.items()
         if not k.startswith(("COMPOSE_", "BACKEND_TEST_"))
     }
-    contents = (ROOT / "compose.yaml").read_text()
+    contents = (ROOT / "compose.yaml").read_text() + (
+        ROOT / "compose.gc.yaml"
+    ).read_text()
     for key in re.findall(r"\$\{(\w+):-", contents):
         env.pop(key, None)
     sensitive = re.findall(r"\$\{(\w+):\?", contents)
@@ -36,6 +38,8 @@ def main():
     # Scope locally built images to this run instead of replacing shared tags.
     for name in ("minio", "storage-init"):
         overlay["services"].setdefault(name, {})["image"] = f"{project}-{name}:test"
+    for name in ("migrate", "quarantine-gc"):
+        overlay["services"][name] = {"image": f"{project}-backend:test"}
     work = ROOT / "tmp/backend-pipeline"
     work.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=project + "-", dir=work) as directory:
@@ -50,6 +54,8 @@ def main():
             project,
             "-f",
             str(ROOT / "compose.yaml"),
+            "-f",
+            str(ROOT / "compose.gc.yaml"),
             "-f",
             str(overlay_path),
         ]
@@ -78,7 +84,7 @@ def main():
 
         try:
             print("Building isolated storage services", flush=True)
-            run("build", "minio", "storage-init")
+            run("build", "minio", "storage-init", "migrate")
             print("Starting PostgreSQL, RabbitMQ and MinIO", flush=True)
             run(
                 "up",
@@ -106,7 +112,9 @@ def main():
                 ".*",
                 ".*",
             )
-            run("run", "--rm", "storage-init")
+            # Start through the real dependency graph, including both GC roles.
+            run("up", "-d", "--no-build", "quarantine-gc")
+            run("run", "--rm", "-T", "--no-deps", "quarantine-gc", "--mode", "dry-run")
             env["BACKEND_TEST_PIPELINE"] = "1"
             env["BACKEND_TEST_DATABASE_URL"] = (
                 f"postgresql+psycopg://vision_shield:{env['POSTGRES_PASSWORD']}@"
@@ -136,6 +144,9 @@ def main():
             print(output, end="", flush=True)
             if result.returncode:
                 raise RuntimeError(f"Pipeline scenarios failed ({result.returncode})")
+            logs = run("logs", "--no-log-prefix", "quarantine-gc")
+            if '"next_run"' not in logs or '"apply": false' not in logs:
+                raise RuntimeError("Scheduled GC did not start in dry-run mode")
         finally:
             run("down", "-v", "--remove-orphans", timeout=120)
             # Built images belong only to this run, not to the user's stack.
@@ -144,6 +155,7 @@ def main():
                     "docker",
                     "image",
                     "rm",
+                    f"{project}-backend:test",
                     f"{project}-minio:test",
                     f"{project}-storage-init:test",
                 ],

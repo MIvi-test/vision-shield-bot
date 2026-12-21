@@ -48,3 +48,6 @@ Backend с настоящими MinIO/RabbitMQ и их ролями в отде�
 Нужны установленные locked-зависимости Python; локальный `.env` не используется.
 Команда включена в `Pipeline Compose smoke`.
 [Сценарии, очистка и границы](../docs/results/s2-backend-pipeline.md).
+Для [S2-18](../docs/results/s2-18-gc.md) этот же стенд запускает
+`compose.gc.yaml`, создаёт роли из `storage/gc.sql` и `storage/gc.json`
+и проверяет очистку незарегистрированного дубля.
