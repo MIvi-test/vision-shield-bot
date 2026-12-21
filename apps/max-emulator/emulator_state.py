@@ -143,6 +143,7 @@ class State:
             "events": len(self.events.events),
             "oldest_marker": self.events.floor,
             "pending_deliveries": len(self.events.pending),
+            "active_faults": self.active_faults,
         }
 
     def ensure_user(self, user_id: int, now: int) -> dict:

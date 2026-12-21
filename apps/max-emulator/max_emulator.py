@@ -1,7 +1,7 @@
 """Application entry point for the local MAX emulator."""
 
 import os
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
 from secrets import compare_digest
@@ -60,9 +60,10 @@ def create_app(
     management_token: str | None = None,
     public_origin: str | None = None,
     witness_origin: str | None = None,
+    environment: Mapping[str, str] = os.environ,
 ) -> FastAPI:
-    expected_token = token or os.environ.get("MAX_EMULATOR_TOKEN")
-    control_token = management_token or os.environ.get("MAX_EMULATOR_MANAGEMENT_TOKEN")
+    expected_token = token or environment.get("MAX_EMULATOR_TOKEN")
+    control_token = management_token or environment.get("MAX_EMULATOR_MANAGEMENT_TOKEN")
     if not expected_token:
         raise ValueError("Set MAX_EMULATOR_TOKEN")
     if not control_token:
@@ -70,19 +71,19 @@ def create_app(
     if control_token == expected_token:
         raise ValueError("MAX Bot API and management credentials must differ")
     origin = _validate_origin(
-        public_origin or os.environ.get("MAX_EMULATOR_PUBLIC_ORIGIN"),
+        public_origin or environment.get("MAX_EMULATOR_PUBLIC_ORIGIN"),
         "MAX_EMULATOR_PUBLIC_ORIGIN",
     )
     witness = _validate_origin(
-        witness_origin or os.environ.get("MAX_EMULATOR_WITNESS_ORIGIN"),
+        witness_origin or environment.get("MAX_EMULATOR_WITNESS_ORIGIN"),
         "MAX_EMULATOR_WITNESS_ORIGIN",
     )
     if origin is None:
         raise ValueError("Set MAX_EMULATOR_PUBLIC_ORIGIN")
     engine = Engine()
-    filename = os.getenv("MAX_EMULATOR_PROFILE")
+    filename = environment.get("MAX_EMULATOR_PROFILE")
     path = Path(filename) if filename else None
-    if os.getenv("MAX_EMULATOR_LOAD_PROFILE") == "1":
+    if environment.get("MAX_EMULATOR_LOAD_PROFILE") == "1":
         if path is None:
             raise ValueError("Set MAX_EMULATOR_PROFILE")
         initial = load_profile(path)
