@@ -1,5 +1,11 @@
 # Инфраструктура
 
+Для всего стенда выполните `make up`, для инфраструктуры с портами
+на loopback выполните `make infra`. Оба режима используют
+[`setup_env.py`](scripts/setup_env.py) и [`local_stack.py`](scripts/local_stack.py).
+[Команды и параметры](../docs/operations.md#локальный-compose-s2).
+[Проверка локального запуска S2-19](../docs/results/s2-19-local-start.md).
+
 Стенд S2 описан в [compose.yaml](../compose.yaml). Обычный запуск поднимает
 PostgreSQL, RabbitMQ, MinIO, Redis, MAX-эмулятор, миграции, HTTP Backend,
 inbox-бот, dispatcher и notifier. [Dockerfile](../Dockerfile) содержит цели `backend`
@@ -20,7 +26,7 @@ vhost файлового конвейера, маршрут повторов B2,
 Профиль `frontend` добавляет `moderator-ui`: Node собирает статику,
 Caddy раздаёт её на loopback-порту `PANEL_PORT` (8080) и проксирует API
 к `backend:8000`. Запуск: `docker compose up --build -d --wait moderator-ui backend`;
-для всего стенда — `docker compose --profile frontend up --build -d --wait`.
+для всего стенда — `make up`.
 Тома `panel-caddy-data` и `panel-caddy-config` сохраняют данные Caddy.
 
 `python3 infra/scripts/smoke_compose.py` собирает образы и проверяет

@@ -6,13 +6,10 @@
 CSRF только в памяти; localStorage/sessionStorage для токенов не используются.
 Все запросы идут на same-origin /api через Caddy. Превью и решения — спринт 2.
 
-```bash
-docker compose --profile frontend up --build -d --wait
-docker compose exec backend python apps/backend/create_account.py --username moderator
-```
-
-Откройте http://127.0.0.1:8080. Пароль задаётся явно, вводится дважды без эха.
-Кампания и заявки создаются по apps/backend/README.md. Для другого порта задайте
+Из корня репозитория запустите `make up` и откройте http://127.0.0.1:8080.
+Логин `local-moderator`, пароль хранится в `LOCAL_PANEL_PASSWORD` локального `.env`.
+[Подача заявки](../../docs/operations.md#включить-приём-заявок-и-пройти-демо).
+Для другого порта задайте
 также соответствующий BACKEND_ALLOWED_ORIGINS. Public HTTPS требует Secure-cookie
 и своего точного origin; локальный HTTP-стенд не объявляется production.
 
@@ -51,10 +48,8 @@ Node и npm отсутствуют в runtime.
 
 ### Запуск через Compose
 
-Из корня репозитория подготовьте `.env` по
-[инструкции стенда](../../../docs/operations.md#локальный-compose-s1-03).
-Compose требует заполненные `POSTGRES_PASSWORD` и `RABBITMQ_PASSWORD`
-даже при запуске только панели, поскольку проверяет подстановки всего файла.
+Для запуска только панели подготовьте `.env` командой `make env` из корня.
+Compose проверяет подстановки всего файла даже при запуске одного сервиса.
 
 ```bash
 docker compose up --build -d --wait moderator-ui
@@ -71,10 +66,8 @@ docker compose stop moderator-ui
 docker compose up --build -d --wait moderator-ui backend
 ```
 
-Весь стенд вместе с панелью: `docker compose --profile frontend up --build -d --wait`.
-Для уже работающего стенда предпочтительна команда с конкретными сервисами,
-чтобы не пересоздавать эмулятор; ограничения его перезапуска описаны в инструкции
-стенда. Без профиля обычный `docker compose up` панель не запускает.
+Для [всего стенда](../../docs/operations.md#локальный-compose-s2) выполните `make up`.
+Профиль `frontend` подключится автоматически.
 Caddy обращается к `backend:8000` в общей сети Compose; адрес upstream меняется
 через `PANEL_BACKEND`. Healthcheck наследуется из Dockerfile и проверяет только Caddy.
 Это собранная статика; после изменения исходников повторите команду с `--build`.
