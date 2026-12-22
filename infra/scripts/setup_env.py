@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ASSIGNMENT = re.compile(r"^(?:export\s+)?([A-Za-z_]\w*)\s*=\s*(.*)$")
 LOCAL_SECRETS = {
     "POSTGRES_PASSWORD",
+    "POSTGRES_GC_PASSWORD",
     "RABBITMQ_PASSWORD",
     "REDIS_PASSWORD",
     "MAX_EMULATOR_TOKEN",

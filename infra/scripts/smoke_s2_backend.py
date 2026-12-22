@@ -1,0 +1,484 @@
+"""Exercise S2 Backend processes in Compose with an explicit golden media boundary."""
+
+import hashlib
+import http.cookiejar
+import json
+import logging
+import re
+import secrets
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from uuid import UUID, uuid5
+
+import pika
+from smoke_compose import ROOT, ComposeSmoke, SmokeError, interrupted, require
+
+FIXTURES = ROOT / "tests/fixtures/backend/s2-adapter"
+PROCESSES = (
+    "backend",
+    "bot",
+    "dispatcher",
+    "notifier",
+    "quarantine-fetcher",
+    "media-dispatcher",
+    "media-results",
+    "decision-notifier",
+    "publisher",
+    "quarantine-gc",
+)
+
+
+class S2BackendSmoke(ComposeSmoke):
+    def __init__(self, work: Path, artifacts: Path):
+        super().__init__(work, artifacts)
+        self.credentials["PANEL_PASSWORD"] = secrets.token_urlsafe(24)
+        self.write_environment()
+        override = work / "override.yaml"
+        rows = ["services:"]
+        for service in (*PROCESSES, "migrate", "max-emulator", "minio", "storage-init"):
+            component = "backend" if service in (*PROCESSES, "migrate") else service
+            rows += [f"  {service}:", f"    image: {self.project}-{component}:smoke"]
+            if service in {"backend", "max-emulator", "minio"}:
+                port = {"backend": 8000, "max-emulator": 8080, "minio": 9000}[service]
+                rows += [f'    ports: !override ["127.0.0.1::{port}"]']
+            if service == "backend":
+                rows += [
+                    "    environment:",
+                    "      BACKEND_ALLOWED_ORIGINS: http://localhost",
+                ]
+        rows += ["  rabbitmq:", '    ports: !override ["127.0.0.1::5672"]']
+        override.write_text("\n".join(rows) + "\n")
+        self.panel_http = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
+            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+        )
+
+    def redact(self, value: str) -> str:
+        value = super().redact(value)
+        # Emulator file capabilities are ephemeral, but need not enter artifacts.
+        value = re.sub(
+            r"/(?:fixture-media|uploaded-media)/[^\s\"']+",
+            "/emulator-file/[REDACTED]",
+            value,
+        )
+        return re.sub(r"/uploadImage\?[^\s\"']+", "/uploadImage?[REDACTED]", value)
+
+    def control(self, path: str, body=None):
+        headers = {
+            "X-Emulator-Token": self.credentials["MAX_EMULATOR_MANAGEMENT_TOKEN"]
+        }
+        if isinstance(body, bytes):
+            data = body
+            headers["Content-Type"] = "image/png"
+        else:
+            data = json.dumps(body).encode() if body is not None else None
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(
+            self.emulator_url + "/__test__" + path, data=data, headers=headers
+        )
+        with self.http.open(request, timeout=10) as response:
+            return json.load(response)
+
+    def panel_request(self, path: str, body=None, *, csrf=None, expected=200):
+        headers = {"Origin": "http://localhost", "Content-Type": "application/json"}
+        if csrf:
+            headers["X-CSRF-Token"] = csrf
+        request = urllib.request.Request(
+            self.panel_url + "/api" + path,
+            data=json.dumps(body).encode() if body is not None else None,
+            headers=headers,
+        )
+        try:
+            response = self.panel_http.open(request, timeout=10)
+        except urllib.error.HTTPError as error:
+            response = error
+        with response:
+            require(
+                response.code == expected,
+                f"Panel {path}: expected {expected}, got {response.code}",
+            )
+            require(
+                response.headers.get("Cache-Control") == "no-store",
+                "Private response may be cached",
+            )
+            if response.headers.get_content_type() == "image/jpeg":
+                return response.read()
+            return json.load(response)
+
+    def until(self, probe, description: str, timeout=90):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            value = probe()
+            if value:
+                return value
+            time.sleep(0.5)
+        raise SmokeError("Timed out: " + description)
+
+    def send(self, **message):
+        self.control(
+            "/events",
+            {"events": [{"type": "message_created", "user_id": 2001, **message}]},
+        )
+
+    def golden_media(self):
+        from backend.media_results import load_validators, validate_result
+        from backend.quarantine import object_client
+
+        logging.getLogger("pika").setLevel(logging.CRITICAL)
+        address = self.url("rabbitmq", "5672").removeprefix("http://")
+        host, port = address.split(":")
+        connection = pika.BlockingConnection(
+            pika.ConnectionParameters(
+                host=host,
+                port=int(port),
+                virtual_host="pipeline",
+                credentials=pika.PlainCredentials(
+                    "pipeline-media",
+                    self.credentials["RABBITMQ_PIPELINE_MEDIA_PASSWORD"],
+                ),
+                socket_timeout=5,
+                stack_timeout=10,
+                blocked_connection_timeout=5,
+            )
+        )
+        client = object_client(
+            self.url("minio", "9000"),
+            "pipeline-media",
+            self.credentials["MINIO_MEDIA_PASSWORD"],
+        )
+        try:
+            channel = connection.channel()
+            channel.confirm_delivery()
+            delivery = self.until(lambda: self.get_task(channel), "media task")
+            method, properties, body = delivery
+            task = json.loads(body)
+            require(
+                properties.message_id == task["event_id"], "Media message ID mismatch"
+            )
+            source = task["payload"]["source"]
+            original = client.get_object(Bucket=source["bucket"], Key=source["key"])[
+                "Body"
+            ]
+            try:
+                data = original.read()
+            finally:
+                original.close()
+            require(
+                data == (FIXTURES / "original.png").read_bytes(),
+                "Quarantine does not contain original PNG",
+            )
+            require(
+                hashlib.sha256(data).hexdigest() == source["sha256"],
+                "Original digest mismatch",
+            )
+            clean = (FIXTURES / "sanitized.jpg").read_bytes()
+            target = task["payload"]["target"]
+            client.put_object(Bucket=target["bucket"], Key=target["key"], Body=clean)
+            event = json.loads(
+                (
+                    ROOT
+                    / "packages/contracts/events/examples/media.completed.webp.json"
+                ).read_text()
+            )
+            event.update(
+                event_id=str(uuid5(UUID(task["operation_id"]), "media-worker.result")),
+                operation_id=task["operation_id"],
+                submission_id=task["submission_id"],
+                correlation_id=task["submission_id"],
+                causation_id=task["event_id"],
+            )
+            event["payload"]["asset_id"] = task["payload"]["asset_id"]
+            event["payload"]["original"].update(
+                detected_format="png", width=512, height=512
+            )
+            event["payload"]["sanitized"].update(
+                key=target["key"],
+                sha256=hashlib.sha256(clean).hexdigest(),
+                size_bytes=len(clean),
+                width=512,
+                height=512,
+            )
+            validate_result(json.dumps(event).encode(), load_validators())
+            for _ in range(2):
+                channel.basic_publish(
+                    exchange="vision.results",
+                    routing_key="media.completed",
+                    body=json.dumps(event).encode(),
+                    properties=pika.BasicProperties(
+                        delivery_mode=2, message_id=event["event_id"]
+                    ),
+                    mandatory=True,
+                )
+            channel.basic_ack(method.delivery_tag)
+            return task["submission_id"]
+        finally:
+            client.close()
+            connection.close()
+
+    @staticmethod
+    def get_task(channel):
+        method, properties, body = channel.basic_get("media.tasks.1", auto_ack=False)
+        return (method, properties, body) if method is not None else None
+
+    def execute(self):
+        print(f"Project: {self.project}\nArtifacts: {self.artifacts}", flush=True)
+        config = json.loads(self.run("config", "--format", "json"))["services"]
+        for name in PROCESSES:
+            env = config[name].get("environment", {})
+            require(
+                "MAX_BOT_TOKEN" not in env, f"Real MAX credential configured in {name}"
+            )
+            require(
+                "MAX_EMULATOR_MANAGEMENT_TOKEN" not in env,
+                f"Management credential configured in {name}",
+            )
+        for name in ("bot", "notifier", "decision-notifier", "publisher"):
+            env = config[name]["environment"]
+            require(
+                env["MAX_MODE"] == "mock"
+                and env["BACKEND_RATE_LIMIT_MODE"] == "enforce",
+                f"Mode/limiter mismatch: {name}",
+            )
+        self.passed(
+            "Mock Compose: separated credentials, enforced shared Redis, no real MAX token"
+        )
+        print("Building Backend, S2 emulator and storage images", flush=True)
+        self.run(
+            "build", "backend", "max-emulator", "minio", "storage-init", timeout=900
+        )
+        print("Starting isolated S2 Backend processes", flush=True)
+        self.run(
+            "up", "--no-build", "-d", "--wait", "--wait-timeout", "180", timeout=240
+        )
+        self.run("run", "--rm", "-T", "--no-deps", "quarantine-gc", "--mode", "dry-run")
+        self.emulator_url = self.url("max-emulator", "8080")
+        self.panel_url = self.url("backend", "8000")
+        campaign = self.run(
+            "run",
+            "--rm",
+            "--no-deps",
+            "bot",
+            "python",
+            "apps/backend/manage.py",
+            "--slug",
+            "s2-smoke",
+            "--rules-version",
+            "demo-v1",
+            "--rules-file",
+            "apps/backend/demo-rules.txt",
+        )
+        self.write_environment(str(UUID(campaign.removeprefix("BACKEND_CAMPAIGN_ID="))))
+        self.run("up", "--no-build", "-d", "--no-deps", "bot")
+        self.run(
+            "exec",
+            "-T",
+            "backend",
+            "python",
+            "apps/backend/create_account.py",
+            "--username",
+            "s2-moderator",
+            "--password-stdin",
+            input_text=self.credentials["PANEL_PASSWORD"] + "\n",
+        )
+        self.control("/users", {"user_id": 2001})
+        self.control("/channels", {"chat_id": -2001, "title": "Synthetic S2 channel"})
+        file = self.control(
+            "/files?name=original.png", (FIXTURES / "original.png").read_bytes()
+        )
+        self.send(text="/start")
+        self.until(
+            lambda: (
+                self.sql("SELECT count(*) FROM max_inbox_events WHERE state='sent'")
+                == 1
+            ),
+            "rules reply",
+        )
+        self.send(text="/agree demo-v1")
+        self.until(lambda: self.sql("SELECT count(*) FROM consents") == 1, "consent")
+        self.send(file_id=file["file_id"])
+        self.until(
+            lambda: (
+                self.sql(
+                    "SELECT count(*) FROM media_outbox WHERE published_at IS NOT NULL"
+                )
+                == 1
+            ),
+            "quarantine and dispatcher",
+        )
+        self.passed(
+            "Container bot/notifier: consent; Fetcher: original in MinIO; dispatcher: confirmed media task"
+        )
+        submission_id = self.golden_media()
+        self.until(
+            lambda: (
+                self.sql(
+                    "SELECT count(*) FROM submissions WHERE status='review_required'"
+                )
+                == 1
+            ),
+            "review state",
+        )
+        self.panel_request(f"/submissions/{submission_id}/preview", expected=401)
+        login = self.panel_request(
+            "/auth/login",
+            {
+                "username": "s2-moderator",
+                "password": self.credentials["PANEL_PASSWORD"],
+            },
+        )
+        detail = self.panel_request(f"/submissions/{submission_id}")
+        require(
+            self.panel_request(f"/submissions/{submission_id}/preview")
+            == (FIXTURES / "sanitized.jpg").read_bytes(),
+            "API preview bytes mismatch",
+        )
+        self.panel_request(
+            f"/submissions/{submission_id}/decision",
+            {"decision": "approve", "version": detail["version"]},
+            expected=403,
+        )
+        decision = {"decision": "approve", "version": detail["version"]}
+        result = self.panel_request(
+            f"/submissions/{submission_id}/decision", decision, csrf=login["csrf_token"]
+        )
+        require(result["status"] == "approved", "Approval failed")
+        conflict = self.panel_request(
+            f"/submissions/{submission_id}/decision",
+            decision,
+            csrf=login["csrf_token"],
+            expected=409,
+        )
+        require(conflict["code"] == "version_conflict", "Conflict code mismatch")
+        self.passed(
+            "Container result consumer: duplicate-safe golden result; HTTP API: protected JPEG, CSRF, approval and version conflict"
+        )
+        history = self.until(
+            lambda: self.control("/channels/-2001/messages")["messages"],
+            "published channel post",
+        )
+        require(len(history) == 1, "More than one publication")
+        # Emulator advertises its internal origin; fetch bytes from inside its network.
+        published = self.run(
+            "exec",
+            "-T",
+            "max-emulator",
+            "python",
+            "-c",
+            "import hashlib,sys,urllib.request; print(hashlib.sha256(urllib.request.urlopen(sys.argv[1]).read()).hexdigest())",
+            history[0]["body"]["attachments"][0]["payload"]["url"],
+        )
+        require(
+            published
+            == hashlib.sha256((FIXTURES / "sanitized.jpg").read_bytes()).hexdigest(),
+            "Published bytes are not the sanitized JPEG",
+        )
+        self.until(
+            lambda: (
+                self.sql(
+                    "SELECT count(*) FROM decision_notifications WHERE state='sent'"
+                )
+                == 1
+            ),
+            "decision notification",
+        )
+        self.until(
+            lambda: (
+                self.sql(
+                    "SELECT count(*) FROM publication_operations WHERE state='sent'"
+                )
+                == 1
+            ),
+            "confirmed publication committed before restart",
+        )
+        self.run("restart", "publisher", "decision-notifier", "media-results")
+        self.until(
+            lambda: (
+                set(PROCESSES)
+                <= set(self.run("ps", "--status", "running", "--services").splitlines())
+            ),
+            "all Backend processes running",
+        )
+        require(
+            len(self.control("/channels/-2001/messages")["messages"]) == 1,
+            "Restart duplicated publication",
+        )
+        require(
+            self.sql(
+                "SELECT count(*) FROM processed_events WHERE consumer='media-results'"
+            )
+            == 1,
+            "Duplicate result applied twice",
+        )
+        messages = self.control("/outgoing")["messages"]
+        require(
+            sum(
+                submission_id in (message["body"]["text"] or "")
+                and "одобрена" in (message["body"]["text"] or "")
+                for message in messages
+            )
+            == 1,
+            "Decision notification duplicated",
+        )
+        self.passed(
+            "Container Publisher/decision notifier: one JPEG post and one notification; restart retains completed operations"
+        )
+
+
+def main():
+    sys.path.insert(0, str(ROOT / "apps/backend"))
+    signal.signal(signal.SIGTERM, interrupted)
+    work_root = ROOT / "tmp/s2-backend-smoke"
+    work_root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="work-", dir=work_root) as work:
+        smoke = S2BackendSmoke(Path(work), work_root)
+        error = ""
+        try:
+            smoke.execute()
+        except (Exception, KeyboardInterrupt) as exc:
+            error = smoke.redact(f"{type(exc).__name__}: {exc}")
+            print("FAILED: " + error, flush=True)
+        finally:
+            try:
+                smoke.diagnostics()
+            except (OSError, subprocess.SubprocessError, SmokeError) as exc:
+                error = error or smoke.redact(f"Diagnostics failed: {exc}")
+            try:
+                smoke.run(
+                    "down",
+                    "--volumes",
+                    "--remove-orphans",
+                    "--timeout",
+                    "30",
+                    timeout=120,
+                )
+            except (OSError, subprocess.SubprocessError, SmokeError) as exc:
+                error = error or smoke.redact(f"Cleanup failed: {exc}")
+            images = [
+                f"{smoke.project}-{component}:smoke"
+                for component in ("backend", "max-emulator", "minio", "storage-init")
+            ]
+            subprocess.run(
+                ["docker", "image", "rm", *images], check=False, capture_output=True
+            )
+            (smoke.artifacts / "result.json").write_text(
+                json.dumps(
+                    {"project": smoke.project, "checks": smoke.checks, "error": error},
+                    indent=2,
+                )
+                + "\n"
+            )
+        print(
+            f"{'FAILED' if error else 'PASSED'}; artifacts: {smoke.artifacts}",
+            flush=True,
+        )
+        return 1 if error else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

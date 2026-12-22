@@ -11,7 +11,17 @@ from uuid import UUID
 
 from setup_env import ROOT, assignments, setup_env
 
-CONSUMERS = ("bot", "dispatcher", "notifier")
+CONSUMERS = (
+    "bot",
+    "dispatcher",
+    "notifier",
+    "quarantine-fetcher",
+    "media-dispatcher",
+    "media-results",
+    "decision-notifier",
+    "publisher",
+    "quarantine-gc",
+)
 INFRA = {"postgres": 5432, "rabbitmq": 5672, "redis": 6379, "minio": 9000}
 ACCOUNT = "local-moderator"
 
@@ -142,29 +152,25 @@ def start_infra():
         print(f"{name}: {endpoint(name, port)}")
 
 
-def local_settings():
+def panel_password():
     local = assignments((ROOT / ".env").read_text(encoding="utf-8").splitlines())
-
-    def value(key):
-        raw = local[key][1]
-        if raw.startswith(('"', "'")):
-            end = raw.rfind(raw[0])
-            if end == 0:
-                raise ValueError(f"Незакрытые кавычки у {key}")
-            return raw[1:end]
-        return re.split(r"\s+#", raw, maxsplit=1)[0].rstrip()
-
-    channel = int(value("BACKEND_PUBLICATION_CHAT_ID") or "-2001")
-    if not -(2**63) <= channel < 0:
-        raise ValueError("BACKEND_PUBLICATION_CHAT_ID должен быть отрицательным")
-    return value("LOCAL_PANEL_PASSWORD"), channel
+    raw = local["LOCAL_PANEL_PASSWORD"][1]
+    if raw.startswith(('"', "'")):
+        end = raw.rfind(raw[0])
+        if end == 0:
+            raise ValueError("Незакрытые кавычки у LOCAL_PANEL_PASSWORD")
+        return raw[1:end]
+    return re.split(r"\s+#", raw, maxsplit=1)[0].rstrip()
 
 
 def start_stack():
-    password, channel = local_settings()
+    password = panel_password()
     services = json.loads(compose("config", "--format", "json", capture=True))[
         "services"
     ]
+    channel = int(services["publisher"]["environment"]["BACKEND_PUBLICATION_CHAT_ID"])
+    if not -(2**63) <= channel < 0:
+        raise ValueError("BACKEND_PUBLICATION_CHAT_ID должен быть отрицательным")
     bot = services["bot"]["environment"]
     if bot["MAX_MODE"] != "mock":
         raise ValueError("Локальная инициализация разрешена только в режиме mock")
@@ -183,6 +189,7 @@ def start_stack():
         "redis",
     )
     compose("run", "--rm", "-T", "--no-deps", "rabbitmq-init")
+    compose("run", "--rm", "-T", "--no-deps", "gc-db-init")
     campaign = prepare_backend(bot["BACKEND_CAMPAIGN_ID"], password)
     address = endpoint("max-emulator", 8080)
     token = services["max-emulator"]["environment"]["MAX_EMULATOR_MANAGEMENT_TOKEN"]
@@ -209,7 +216,10 @@ def start_stack():
         "--wait",
         "--no-deps",
         *CONSUMERS,
-        overrides={"MAX_SOURCE_ID": source, "BACKEND_CAMPAIGN_ID": campaign},
+        overrides={
+            "MAX_SOURCE_ID": source,
+            "BACKEND_CAMPAIGN_ID": campaign,
+        },
     )
     print(
         f"Панель http://{endpoint('moderator-ui', 8080)} — {ACCOUNT}, пароль в .env (LOCAL_PANEL_PASSWORD)"

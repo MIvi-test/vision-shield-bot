@@ -1,7 +1,5 @@
 import asyncio
-import os
 from pathlib import Path
-from uuid import uuid4
 
 import httpx
 import pytest
@@ -12,6 +10,7 @@ from alembic.migration import MigrationContext
 from backend.database import Base, InboxEvent
 from backend.durable_polling import DurablePollingBot
 from backend.inbox import InboxStore, ReceivedMessage, normalize_message
+from backend_test_database import db_engine as db_engine
 from emulator_support import (
     BOT_HEADERS,
     BOT_TOKEN,
@@ -20,7 +19,7 @@ from emulator_support import (
     send_events,
 )
 from maxapi import Bot
-from sqlalchemy import create_engine, func, select, text
+from sqlalchemy import func, select
 from sqlalchemy.exc import DataError
 from sqlalchemy.orm import Session
 from test_backend_bot import emulator_url as emulator_url
@@ -29,31 +28,6 @@ from test_backend_bot import emulator_url as emulator_url
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
-
-
-@pytest.fixture
-def db_engine():
-    url = os.getenv("BACKEND_TEST_DATABASE_URL")
-    if not url:
-        pytest.skip("Нужен BACKEND_TEST_DATABASE_URL для PostgreSQL-интеграции")
-    admin = create_engine(url, hide_parameters=True)
-    schema = "test_" + uuid4().hex
-    with admin.begin() as connection:
-        connection.execute(text(f'CREATE SCHEMA "{schema}"'))
-    engine = create_engine(
-        url, connect_args={"options": f"-csearch_path={schema}"}, hide_parameters=True
-    )
-    config = Config(str(Path(__file__).parents[1] / "apps/backend/alembic.ini"))
-    try:
-        with engine.begin() as connection:
-            config.attributes["connection"] = connection
-            command.upgrade(config, "head")
-        yield engine
-    finally:
-        engine.dispose()
-        with admin.begin() as connection:
-            connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
-        admin.dispose()
 
 
 def message(mid="one"):
@@ -102,6 +76,13 @@ def test_failed_batch_rolls_back_events_and_marker(db_engine):
         store.save_batch(0, 2, [message(), message("x" * 300)])
     assert store.marker() == 0
     assert event_count(db_engine) == 0
+
+
+def test_real_source_initial_marker_persists(db_engine):
+    store = InboxStore(db_engine, "real-source", 42, initial_marker=None)
+    assert store.marker() is None
+    store.save_batch(None, 42, [message()])
+    assert InboxStore(db_engine, "real-source", 42, initial_marker=None).marker() == 42
 
 
 def test_stale_poller_cannot_overwrite_marker(db_engine):

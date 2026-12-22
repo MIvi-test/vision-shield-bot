@@ -1,8 +1,11 @@
 """Local development setup must preserve credentials, data and source boundaries."""
 
 import json
+import os
 import re
 import secrets
+import shutil
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -53,6 +56,9 @@ def test_existing_env_preserves_custom_settings_and_fills_blanks(checkout):
     assert re.search(r"MINIO_API_PASSWORD=[0-9a-f]{48}", path.read_text())
     assert path.read_text().count("PANEL_PORT=") == 1
     assert "MAX_EMULATOR_MANAGEMENT_TOKEN=" in path.read_text()
+    fields = setup_env.assignments(path.read_text().splitlines())
+    assert fields["GC_MODE"][1] == "dry-run"
+    assert fields["POSTGRES_GC_PASSWORD"][1] != fields["MINIO_GC_PASSWORD"][1]
 
 
 def test_ambiguous_env_not_rewritten(checkout):
@@ -64,7 +70,7 @@ def test_ambiguous_env_not_rewritten(checkout):
     assert path.read_text() == initial
 
 
-def test_local_settings_exclude_quotes_and_comments(checkout, monkeypatch):
+def test_panel_password_excludes_quotes_and_comments(checkout, monkeypatch):
     monkeypatch.setattr(local_stack, "ROOT", checkout)
     path = checkout / ".env"
     password = secrets.token_hex(24)
@@ -73,7 +79,7 @@ def test_local_settings_exclude_quotes_and_comments(checkout, monkeypatch):
         "BACKEND_PUBLICATION_CHAT_ID=-2050 # demo\n"
     )
     setup_env.setup_env(checkout)
-    assert local_stack.local_settings() == (password, -2050)
+    assert local_stack.panel_password() == password
 
 
 def test_generation_tracks_history():
@@ -114,6 +120,9 @@ def test_start_orders_initialization_and_shares_generation(checkout, monkeypatch
             return json.dumps(
                 {
                     "services": {
+                        "publisher": {
+                            "environment": {"BACKEND_PUBLICATION_CHAT_ID": "-2050"}
+                        },
                         "bot": {
                             "environment": {
                                 "MAX_MODE": "mock",
@@ -141,13 +150,23 @@ def test_start_orders_initialization_and_shares_generation(checkout, monkeypatch
         if path == "state":
             return {"history_id": "generation"}
         assert path == "channels" and body is None
-        return {"channels": [{"chat_id": -2001}]}
+        return {"channels": [{"chat_id": -2050}]}
 
     monkeypatch.setattr(local_stack, "management", management)
     local_stack.start_stack()
     commands = [args[0] for args, _ in calls]
     assert commands.index("stop") < commands.index("up")
     assert ("stop", *local_stack.CONSUMERS) in [args for args, _ in calls]
+    provision = next(i for i, (args, _) in enumerate(calls) if "gc-db-init" in args)
+    assert (
+        commands.index("up")
+        < provision
+        < next(
+            i
+            for i, (args, _) in enumerate(calls)
+            if args[0] == "up" and "quarantine-gc" in args
+        )
+    )
     [(args, kwargs)] = [
         (args, kwargs) for args, kwargs in calls if "overrides" in kwargs
     ]
@@ -174,3 +193,66 @@ def test_reuse_configured_campaign_and_moderator(monkeypatch):
     )
     assert local_stack.prepare_backend("", secrets.token_hex(24)) == known
     assert local_stack.prepare_backend(known, secrets.token_hex(24)) == known
+
+
+def test_compose_separates_mock_and_polling(checkout):
+    if (
+        not shutil.which("docker")
+        or subprocess.run(
+            ["docker", "compose", "version"], capture_output=True
+        ).returncode
+    ):
+        pytest.skip("Compose is optional for local Python tests")
+    setup_env.setup_env(checkout)
+    env = {key: os.environ[key] for key in ("PATH", "HOME") if key in os.environ}
+    env.update(
+        MAX_BOT_TOKEN=secrets.token_hex(24),
+        MAX_SOURCE_ID="test-source",
+        BACKEND_CAMPAIGN_ID=str(uuid4()),
+        BACKEND_ATTACHMENT_HOSTS="download.invalid",
+        BACKEND_MAX_UPLOAD_HOSTS="upload.invalid",
+    )
+    command = [
+        "docker",
+        "compose",
+        "--env-file",
+        str(checkout / ".env"),
+        "-f",
+        "compose.yaml",
+    ]
+
+    def render():
+        return subprocess.run(
+            [*command, "config", "--format", "json"],
+            cwd=setup_env.ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+
+    mock = json.loads(render().stdout)["services"]
+    assert set(local_stack.CONSUMERS) <= mock.keys()
+    assert mock["quarantine-gc"]["command"][-1] == "dry-run"
+    assert mock["publisher"]["environment"]["BACKEND_PUBLICATION_CHAT_ID"] == "-2001"
+    assert env["MAX_BOT_TOKEN"] not in json.dumps(mock)
+    command.extend(["-f", "compose.s2-backend.yaml"])
+    # The mock channel must never be the fallback destination for a real bot.
+    missing = render()
+    assert missing.returncode and "BACKEND_PUBLICATION_CHAT_ID" in missing.stderr
+    env["BACKEND_PUBLICATION_CHAT_ID"] = "-3001"
+    polling = json.loads(render().stdout)["services"]
+    assert "max-emulator" not in polling
+    for service in (
+        "bot",
+        "dispatcher",
+        "notifier",
+        "quarantine-fetcher",
+        "decision-notifier",
+        "publisher",
+    ):
+        assert mock[service]["environment"]["MAX_MODE"] == "mock"
+        assert mock[service]["environment"]["MAX_SOURCE_ID"] == "test-source"
+        settings = polling[service]["environment"]
+        assert settings["MAX_MODE"] == "polling"
+        assert "MAX_EMULATOR_TOKEN" not in settings
+        assert "MAX_API_BASE_URL" not in settings

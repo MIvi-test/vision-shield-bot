@@ -8,7 +8,8 @@
 
 Стенд S2 описан в [compose.yaml](../compose.yaml). Обычный запуск поднимает
 PostgreSQL, RabbitMQ, MinIO, Redis, MAX-эмулятор, миграции, HTTP Backend,
-inbox-бот, dispatcher и notifier. [Dockerfile](../Dockerfile) содержит цели `backend`
+inbox-бот, dispatcher, notifier, панель, Fetcher, отправку заданий и приём
+результатов media, Publisher, уведомления о решении и GC. [Dockerfile](../Dockerfile) содержит цели `backend`
 и `max-emulator`; зависимости устанавливаются из `uv.lock` без dev-группы.
 Приложения работают с непривилегированным UID и read-only rootfs.
 База, брокер, MinIO и Redis доступны внутри сети Compose. HTTP-порты приложений
@@ -47,3 +48,13 @@ Workflow вызывает скрипт через `bash`; сканировани
 Команда включена в `Frontend build`. [Запуск панели и HTTPS](../apps/moderator-ui/README.md#контейнер-node-24--caddy).
 
 Владелец — Dev1. Окружения и диагностика — в [operations.md](../docs/operations.md).
+
+
+`uv run --no-sync python infra/scripts/check_backend_pipeline.py` проверяет
+Backend с настоящими MinIO/RabbitMQ и их ролями в отдельном Compose project.
+Нужны установленные locked-зависимости Python; локальный `.env` не используется.
+Команда включена в `Pipeline Compose smoke`.
+[Сценарии, очистка и границы](../docs/results/s2-backend-pipeline.md).
+Для [S2-18](../docs/results/s2-18-gc.md) этот же стенд запускает
+`quarantine-gc`, создаёт роли из `storage/gc.sql` и `storage/gc.json`
+и проверяет очистку незарегистрированного дубля.

@@ -1,0 +1,57 @@
+# Real MAX only. Use a separate project, database and dedicated test bot.
+x-polling: &polling
+  MAX_MODE: polling
+  MAX_API_BASE_URL: !reset null
+  MAX_EMULATOR_TOKEN: !reset null
+  MAX_BOT_TOKEN: ${MAX_BOT_TOKEN:?Set MAX_BOT_TOKEN}
+  MAX_SOURCE_ID: ${MAX_SOURCE_ID:?Set MAX_SOURCE_ID}
+
+services:
+  max-emulator:
+    profiles: [mock]
+
+  bot:
+    environment:
+      <<: *polling
+      BACKEND_CAMPAIGN_ID: ${BACKEND_CAMPAIGN_ID:?Set BACKEND_CAMPAIGN_ID}
+    depends_on: !override
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+
+  dispatcher:
+    environment: *polling
+    depends_on: !override
+      migrate: {condition: service_completed_successfully}
+      rabbitmq: {condition: service_healthy}
+      rabbitmq-init: {condition: service_completed_successfully}
+
+  notifier:
+    environment: *polling
+    depends_on: !override
+      migrate: {condition: service_completed_successfully}
+      rabbitmq: {condition: service_healthy}
+      redis: {condition: service_healthy}
+
+  quarantine-fetcher:
+    environment:
+      <<: *polling
+      BACKEND_ATTACHMENT_HOSTS: ${BACKEND_ATTACHMENT_HOSTS:?Set BACKEND_ATTACHMENT_HOSTS}
+    depends_on: !override
+      migrate: {condition: service_completed_successfully}
+      storage-init: {condition: service_completed_successfully}
+
+  decision-notifier:
+    environment: *polling
+    depends_on: !override
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+
+  publisher:
+    environment:
+      <<: *polling
+      BACKEND_PUBLICATION_CHAT_ID: ${BACKEND_PUBLICATION_CHAT_ID:?Set BACKEND_PUBLICATION_CHAT_ID}
+      BACKEND_MAX_UPLOAD_HOSTS: ${BACKEND_MAX_UPLOAD_HOSTS:?Set BACKEND_MAX_UPLOAD_HOSTS}
+    depends_on: !override
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+      storage-init: {condition: service_completed_successfully}
