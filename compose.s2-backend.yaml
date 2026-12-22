@@ -1,8 +1,7 @@
 # Real MAX only. Use a separate project, database and dedicated test bot.
+# Compose 2.38.2 ignores !reset inherited from an anchor. Keep resets on each service.
 x-polling: &polling
   MAX_MODE: polling
-  MAX_API_BASE_URL: !reset null
-  MAX_EMULATOR_TOKEN: !reset null
   MAX_BOT_TOKEN: ${MAX_BOT_TOKEN:?Set MAX_BOT_TOKEN}
   MAX_SOURCE_ID: ${MAX_SOURCE_ID:?Set MAX_SOURCE_ID}
 
@@ -13,20 +12,28 @@ services:
   bot:
     environment:
       <<: *polling
+      MAX_API_BASE_URL: !reset null
+      MAX_EMULATOR_TOKEN: !reset null
       BACKEND_CAMPAIGN_ID: ${BACKEND_CAMPAIGN_ID:?Set BACKEND_CAMPAIGN_ID}
     depends_on: !override
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
 
   dispatcher:
-    environment: *polling
+    environment:
+      <<: *polling
+      MAX_API_BASE_URL: !reset null
+      MAX_EMULATOR_TOKEN: !reset null
     depends_on: !override
       migrate: {condition: service_completed_successfully}
       rabbitmq: {condition: service_healthy}
       rabbitmq-init: {condition: service_completed_successfully}
 
   notifier:
-    environment: *polling
+    environment:
+      <<: *polling
+      MAX_API_BASE_URL: !reset null
+      MAX_EMULATOR_TOKEN: !reset null
     depends_on: !override
       migrate: {condition: service_completed_successfully}
       rabbitmq: {condition: service_healthy}
@@ -35,13 +42,18 @@ services:
   quarantine-fetcher:
     environment:
       <<: *polling
+      MAX_API_BASE_URL: !reset null
+      MAX_EMULATOR_TOKEN: !reset null
       BACKEND_ATTACHMENT_HOSTS: ${BACKEND_ATTACHMENT_HOSTS:?Set BACKEND_ATTACHMENT_HOSTS}
     depends_on: !override
       migrate: {condition: service_completed_successfully}
       storage-init: {condition: service_completed_successfully}
 
   decision-notifier:
-    environment: *polling
+    environment:
+      <<: *polling
+      MAX_API_BASE_URL: !reset null
+      MAX_EMULATOR_TOKEN: !reset null
     depends_on: !override
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
@@ -49,6 +61,8 @@ services:
   publisher:
     environment:
       <<: *polling
+      MAX_API_BASE_URL: !reset null
+      MAX_EMULATOR_TOKEN: !reset null
       BACKEND_PUBLICATION_CHAT_ID: ${BACKEND_PUBLICATION_CHAT_ID:?Set BACKEND_PUBLICATION_CHAT_ID}
       BACKEND_MAX_UPLOAD_HOSTS: ${BACKEND_MAX_UPLOAD_HOSTS:?Set BACKEND_MAX_UPLOAD_HOSTS}
     depends_on: !override
