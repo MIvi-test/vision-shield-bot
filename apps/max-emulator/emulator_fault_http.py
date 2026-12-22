@@ -10,6 +10,7 @@ from emulator_fault_models import Abort, Action, Delay, Error, Throttle, Timeout
 from emulator_faults import Engine
 from emulator_fixtures import FixtureDownload
 from emulator_models import BOT_ID, MaxError
+from emulator_mutations import Mutation
 from emulator_rate_limits import Recipient
 from emulator_state import State
 from emulator_transport import disconnect
@@ -43,6 +44,8 @@ async def apply_action(
         await asyncio.sleep(action.delay_ms / 1000)
         if isinstance(action, Timeout):
             raise MaxError(504, "request.timeout", "Configured timeout")
+    elif isinstance(action, Mutation):
+        return action.response(result)
     elif isinstance(action, Throttle):
         return throttled(action.retry_after)
     elif isinstance(action, Error):
@@ -150,7 +153,9 @@ def guard(state: State, engine: Engine) -> Callable[[Endpoint], Endpoint]:
                 return failure
             result = await endpoint(**kwargs)
             size = result.file.size if isinstance(result, FixtureDownload) else 0
-            after = engine.choose(profile.seed, "after_effect", rules, size)
+            after = engine.choose(
+                profile.seed, "after_effect", rules, size, result=result
+            )
             failure = await apply_action(after, request, result)
             return result if failure is None else failure
 
