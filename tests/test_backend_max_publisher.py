@@ -121,7 +121,7 @@ class UploadResponse:
         data, self.value = self.value[:size], self.value[size:]
         return data
 
-    async def json(self):
+    async def json(self, *, content_type=None):
         return self.value
 
 

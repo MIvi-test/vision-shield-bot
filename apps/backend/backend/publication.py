@@ -181,7 +181,13 @@ async def _deliver_publication(
             return "preparation_failed"
     while True:
         result = await _send_publication(
-            engine, operation_id, send, prepared, limiter, recipient
+            engine,
+            operation_id,
+            send,
+            prepared,
+            limiter,
+            recipient,
+            has_prepared=prepare is not None,
         )
         if result != "attachment_not_ready":
             return result
@@ -189,7 +195,7 @@ async def _deliver_publication(
 
 
 async def _send_publication(
-    engine, operation_id, send, prepared, limiter, recipient
+    engine, operation_id, send, prepared, limiter, recipient, *, has_prepared: bool
 ) -> str:
     if limiter is not None and recipient is not None:
         if not await asyncio.to_thread(publication_pending, engine, operation_id):
@@ -207,7 +213,7 @@ async def _send_publication(
     if attempt is None:
         return "not_claimed"
     try:
-        message_id = await send(attempt if prepared is None else prepared)
+        message_id = await send(prepared if has_prepared else attempt)
         if (
             not isinstance(message_id, str)
             or not message_id.strip()

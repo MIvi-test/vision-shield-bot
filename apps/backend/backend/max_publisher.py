@@ -129,9 +129,9 @@ class MaxPublisher:
             json={"attachments": [attachment.model_dump(mode="json")]},
             allow_redirects=False,
         ) as response:
-            if response.status not in {200, 201, 400}:
+            if response.status != 400 and not 200 <= response.status < 300:
                 raise ValueError("MAX did not confirm the post")
-            raw = await response.json()
+            raw = await response.json(content_type=None)
             if response.status == 400:
                 if isinstance(raw, dict) and raw.get("code") == "attachment.not.ready":
                     raise AttachmentNotReady
