@@ -1,10 +1,14 @@
-# Панель модератора — первый сценарий
+# Панель модератора
 
 Реализованы вход, восстановление сессии через /api/auth/me, список заявок,
 фильтр статуса, курсорная подгрузка, карточка с согласием и историей и выход.
 Ошибки, пустой список и загрузка отображаются отдельно. Cookie HttpOnly,
 CSRF только в памяти; localStorage/sessionStorage для токенов не используются.
-Все запросы идут на same-origin /api через Caddy. Превью и решения — спринт 2.
+Все запросы идут на same-origin `/api` через Caddy. В S2-07 карточка
+показывает очищенное JPEG-превью. После загрузки модератор может одобрить
+фото или отклонить с причиной. Для причины «Другое» нужно внутреннее
+пояснение. При конфликте версии карточка перечитывается, и модератор
+принимает решение по обновлённым данным.
 
 ```bash
 docker compose --profile frontend up --build -d --wait
@@ -18,7 +22,15 @@ docker compose exec backend python apps/backend/create_account.py --username mod
 
 Проверки: npm ci, npm run lint, npm run build на Node 24.
 Lint ограничен исходниками src и vite.config.ts, а не зависимостями node_modules.
-Полный браузерный тест: python infra/scripts/smoke_compose.py --sprint-one --browser.
+Для браузерной приёмки S2-07 из корня проекта:
+
+```bash
+uv run --locked python infra/scripts/smoke_s2_backend.py   --emulator-context "$S2_EMULATOR_CONTEXT" --browser
+```
+
+Контрольный прогон через Caddy подтвердил выдачу JPEG, одобрение и
+обновление устаревшей карточки после 409 в двух вкладках Chromium.
+Media-результат в этой проверке берётся из синтетической фикстуры.
 
 ## Исходная инфраструктура Dev4
 
