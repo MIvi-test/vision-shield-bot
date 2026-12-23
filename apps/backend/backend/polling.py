@@ -64,8 +64,11 @@ def create_mock_bot() -> Bot:
     if os.getenv("MAX_MODE", "mock") != "mock":
         raise ValueError("Этот процесс поддерживает только MAX_MODE=mock")
     url = mock_api_url()
+    token = os.getenv("MAX_EMULATOR_TOKEN")
+    if not token:
+        raise ValueError("Задайте MAX_EMULATOR_TOKEN")
     bot = Bot(
-        token=os.getenv("MAX_EMULATOR_TOKEN", "local-emulator-token"),
+        token=token,
         auto_requests=False,
         after_upload_attempts=1,
         after_upload_retry_delay=0,

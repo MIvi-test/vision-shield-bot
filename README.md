@@ -18,9 +18,10 @@
 cp .env.example .env
 ```
 
-Заполните пароли PostgreSQL, RabbitMQ, MinIO и Redis в `.env`. Для каждого
-поля `*_PASSWORD` из шаблона используйте отдельный результат
-`openssl rand -hex 24`. Затем запустите стенд:
+Заполните пароли PostgreSQL, RabbitMQ, MinIO и Redis, а также
+`MAX_EMULATOR_TOKEN` и `MAX_EMULATOR_MANAGEMENT_TOKEN` в `.env`.
+Для каждого значения используйте отдельный результат `openssl rand -hex 24`.
+Затем запустите стенд:
 
 ```bash
 docker compose up --build -d --wait
