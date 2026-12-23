@@ -17,18 +17,24 @@ from sqlalchemy.dialects.postgresql import insert
 from backend.database import (
     AuditEvent,
     Consent,
+    DecisionNotification,
     LoginThrottle,
+    MediaOperation,
     PanelAccount,
     PanelSession,
+    PublicationOperation,
     Submission,
     User,
 )
+from backend.moderation import DecisionConflict, decide_submission
 from backend.passwords import password_hash, token_hash, verify_password
+from backend.preview import read_preview
 
 Status = Literal[
     "awaiting_consent",
     "validating",
     "moderating",
+    "processing_failed",
     "review_required",
     "approved",
     "rejected",
@@ -41,7 +47,11 @@ MESSAGES = {
     "validation_error": "Неверные параметры запроса.",
     "rate_limited": "Слишком много попыток. Повторите позже.",
     "not_found": "Заявка не найдена.",
+    "version_conflict": "Заявка изменилась. Перечитайте её перед решением.",
+    "invalid_state": "Решение для текущего состояния недоступно.",
+    "conflict": "Заявка изменилась или недоступна для решения. Обновите страницу.",
     "internal_error": "Что-то пошло не так. Повторите позже.",
+    "preview_unavailable": "Превью временно недоступно.",
 }
 
 
@@ -55,6 +65,24 @@ class LoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     username: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=256, repr=False)
+
+
+class DecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    version: int = Field(ge=1)
+    decision: Literal["approve", "reject"]
+    internal_comment: str | None = Field(
+        default=None, min_length=1, max_length=1000, repr=False
+    )
+    reason: (
+        Literal[
+            "MODERATOR_REJECTED_OFF_TOPIC",
+            "MODERATOR_REJECTED_PROHIBITED",
+            "MODERATOR_REJECTED_LOW_QUALITY",
+            "MODERATOR_REJECTED_OTHER",
+        ]
+        | None
+    ) = None
 
 
 def origin(value: str) -> str:
@@ -123,8 +151,11 @@ def decode_cursor(cursor: str, status: str | None):
         fail(422, "validation_error")
 
 
-def router(  # noqa: C901 - includes nested API handlers
-    session_dependency, allowed_origins: list[str], secure_cookie: bool
+def router(
+    session_dependency,
+    allowed_origins: list[str],
+    secure_cookie: bool,
+    preview_client=None,
 ) -> APIRouter:
     api = APIRouter(prefix="/api")
     trusted = {origin(value) for value in allowed_origins}
@@ -152,6 +183,50 @@ def router(  # noqa: C901 - includes nested API handlers
         if identity[1].role not in {"moderator", "admin"}:
             fail(403, "forbidden")
         return identity
+
+    @api.post("/submissions/{submission_id}/decision")
+    def decide(
+        submission_id: UUID,
+        data: DecisionRequest,
+        request: Request,
+        identity=Depends(moderator),
+        session=Depends(session_dependency),
+    ):
+        try:
+            supplied = request.headers.get("origin")
+            if supplied is not None:
+                parsed = urlsplit(supplied)
+                if parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
+                    raise ValueError()
+            else:
+                supplied = request.headers.get("referer", "")
+            valid = origin(supplied) in trusted
+        except ValueError:
+            valid = False
+        csrf = request.headers.get("x-csrf-token", "")
+        if not valid or not secrets.compare_digest(
+            csrf.encode(), identity[0].csrf_token.encode()
+        ):
+            fail(403, "csrf_failed")
+        try:
+            result = decide_submission(
+                session.get_bind(),
+                submission_id=submission_id,
+                moderator_id=identity[1].id,
+                version=data.version,
+                decision=data.decision,
+                reason=data.reason,
+                internal_comment=data.internal_comment,
+            )
+        except DecisionConflict as exc:
+            fail(409, exc.code)
+        except LookupError:
+            fail(404, "not_found")
+        except PermissionError:
+            fail(403, "forbidden")
+        except ValueError:
+            fail(422, "validation_error")
+        return {"status": result, "version": data.version + 1}
 
     @api.post("/auth/login")
     def login(  # noqa: C901 - existing S1-18 login flow, complexity 16
@@ -221,8 +296,6 @@ def router(  # noqa: C901 - includes nested API handlers
                     and account.active
                 )
                 if authenticated and account is not None:
-                    if not account.password_hash.startswith("scrypt16384p5$"):
-                        account.password_hash = password_hash(data.password)
                     token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
                     old = request.cookies.get("session", "")
                     previous = (
@@ -316,6 +389,41 @@ def router(  # noqa: C901 - includes nested API handlers
             "next_cursor": encode_cursor(page[-1][0], status) if more else None,
         }
 
+    @api.get("/submissions/{submission_id}/preview")
+    def preview(
+        submission_id: UUID,
+        identity=Depends(moderator),
+        session=Depends(session_dependency),
+    ):
+        operation = session.scalars(
+            select(MediaOperation)
+            .join(Submission, Submission.id == MediaOperation.submission_id)
+            .where(
+                Submission.id == submission_id,
+                Submission.status.in_(["review_required", "approved", "rejected"]),
+                MediaOperation.state == "completed",
+                MediaOperation.sanitized_sha256.is_not(None),
+                MediaOperation.sanitized_size.is_not(None),
+            )
+        ).all()
+        if len(operation) != 1:
+            fail(404, "not_found")
+        if preview_client is None:
+            fail(503, "preview_unavailable")
+        media = operation[0]
+        try:
+            data = read_preview(
+                preview_client,
+                key=media.target_key,
+                expected_sha256=media.sanitized_sha256,
+                expected_size=media.sanitized_size,
+            )
+        except Exception:
+            fail(503, "preview_unavailable")
+        return Response(
+            content=data, media_type="image/jpeg", headers={"Cache-Control": "no-store"}
+        )
+
     @api.get("/submissions/{submission_id}")
     def detail(
         submission_id: UUID,
@@ -340,12 +448,31 @@ def router(  # noqa: C901 - includes nested API handlers
             .where(AuditEvent.submission_id == submission.id)
             .order_by(AuditEvent.sequence)
         ).all()
+        publication = session.scalars(
+            select(PublicationOperation).where(
+                PublicationOperation.submission_id == submission.id
+            )
+        ).one_or_none()
+        notification = session.scalars(
+            select(DecisionNotification).where(
+                DecisionNotification.submission_id == submission.id
+            )
+        ).one_or_none()
         return submission_view(submission, author) | {
             "consent": {
                 "rules_version": consent.rules_version,
                 "accepted_at": consent.accepted_at,
             }
             if consent
+            else None,
+            "publication": {
+                "status": publication.state,
+                "message_id": publication.message_id,
+            }
+            if publication
+            else None,
+            "decision_notification": {"status": notification.state}
+            if notification
             else None,
             "history": [
                 {

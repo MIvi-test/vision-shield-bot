@@ -14,8 +14,9 @@ USER 10001:10001
 
 FROM runtime AS backend
 COPY apps/backend/ apps/backend/
+COPY packages/contracts/ packages/contracts/
 CMD ["uvicorn", "backend:create_app", "--factory", "--app-dir", "apps/backend", "--host", "0.0.0.0", "--port", "8000"]
 
 FROM runtime AS max-emulator
 COPY apps/max-emulator/ apps/max-emulator/
-CMD ["uvicorn", "max_emulator:create_app", "--factory", "--app-dir", "apps/max-emulator", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["uvicorn", "max_emulator:create_app", "--factory", "--app-dir", "apps/max-emulator", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]
