@@ -19,7 +19,7 @@ from backend.passwords import password_hash, token_hash
 from backend.publication import claim_publication, finish_publication
 from backend.submissions import register_campaign
 from fastapi.testclient import TestClient
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 from test_backend_inbox import db_engine as db_engine
 from test_backend_moderation import prepare_review
