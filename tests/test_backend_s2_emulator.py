@@ -18,6 +18,7 @@ import pytest
 import uvicorn
 from backend.database import (
     DecisionNotification,
+    MediaOperation,
     MediaOutbox,
     PanelAccount,
     PublicationOperation,
@@ -42,6 +43,8 @@ from fastapi import FastAPI, Request
 from max_emulator import create_app
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from test_backend_publication import prepare_publication
+from test_backend_submissions import campaign_id as campaign_id
 
 pytestmark = pytest.mark.anyio
 FIXTURES = Path(__file__).parent / "fixtures/backend/s2-adapter"
@@ -353,6 +356,113 @@ async def test_sdk_consent_fetch_publication_and_notification(db_engine, emulato
         assert len(emulator.file_auth) == 3 and not any(emulator.file_auth)
     finally:
         await bot.close_session()
+
+
+@pytest.mark.parametrize(
+    "phase, action, posts, sends, expected",
+    [
+        ("before_effect", {"type": "attachment_not_ready"}, 1, 2, "sent"),
+        (
+            "before_effect",
+            {"type": "timeout", "delay_ms": 20},
+            0,
+            1,
+            "publication_unknown",
+        ),
+        (
+            "after_effect",
+            {"type": "timeout", "delay_ms": 20},
+            1,
+            1,
+            "publication_unknown",
+        ),
+        ("before_effect", {"type": "rate_limited"}, 0, 1, "publication_unknown"),
+        (
+            "after_effect",
+            {"type": "rate_limited", "retry_after": 3},
+            1,
+            1,
+            "publication_unknown",
+        ),
+    ],
+)
+async def test_publisher_with_s2_fault_profile(
+    db_engine, campaign_id, emulator, phase, action, posts, sends, expected
+):
+    pytest.importorskip("emulator_faults", reason="Fault profiles require PR #41")
+    chat_id = -2001
+    management = emulator.management
+    (
+        await management.post(
+            "/__test__/channels", json={"chat_id": chat_id, "title": "Synthetic faults"}
+        )
+    ).raise_for_status()
+    (
+        await management.put(
+            "/__test__/fault-profile",
+            json={
+                "version": 1,
+                "seed": 0,
+                "rules": [
+                    {
+                        "id": "publisher-test",
+                        "enabled": True,
+                        "phase": phase,
+                        "match": {"operation": "send_message", "chat_id": chat_id},
+                        "max_triggers": 1,
+                        "action": action,
+                    }
+                ],
+            },
+        )
+    ).raise_for_status()
+
+    operation_id = prepare_publication(db_engine, campaign_id)
+    image = (FIXTURES / "sanitized.jpg").read_bytes()
+    storage = ObjectBoundary()
+    with Session(db_engine) as session, session.begin():
+        operation = session.get_one(PublicationOperation, operation_id)
+        media = session.get_one(MediaOperation, operation.media_operation_id)
+        media.sanitized_sha256 = hashlib.sha256(image).hexdigest()
+        media.sanitized_size = len(image)
+        storage.sanitized[media.target_key] = image
+
+    limiter = Mock()
+    limiter.check.return_value = LimitResult(True, 0)
+    bot = create_bot()
+    publisher = MaxPublisher(
+        bot,
+        storage,
+        chat_id=chat_id,
+        upload_hosts=frozenset(),
+        emulator_origin=configured_mock_origin(),
+    )
+    recipient = PublicationRecipient("fault-test", 1001, chat_id)
+    try:
+        for result in (expected, "not_claimed"):
+            assert (
+                await deliver_publication(
+                    db_engine,
+                    operation_id,
+                    publisher.send_prepared,
+                    prepare=publisher.prepare,
+                    limiter=limiter,
+                    recipient=recipient,
+                )
+                == result
+            )
+    finally:
+        await bot.close_session()
+    assert limiter.check.call_count == sends
+    assert emulator.file_auth == [False]
+    with Session(db_engine) as session:
+        assert session.get_one(PublicationOperation, operation_id).state == expected
+    history = (
+        (await management.get(f"/__test__/channels/{chat_id}/messages"))
+        .raise_for_status()
+        .json()["messages"]
+    )
+    assert len(history) == posts
 
 
 async def test_mock_redirect_and_real_mode_never_contact_witness(emulator, monkeypatch):
