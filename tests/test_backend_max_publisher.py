@@ -8,8 +8,10 @@ from uuid import uuid4
 import pytest
 from backend.fetcher import FetchError
 from backend.max_publisher import MaxPublisher, pending_publications, upload_image
-from backend.publication import PublicationAttempt
+from backend.publication import AttachmentNotReady, PublicationAttempt
 from maxapi.enums import UploadType
+from maxapi.types import AttachmentUpload
+from maxapi.types.attachments.upload import AttachmentPayload
 from test_backend_inbox import db_engine as db_engine
 from test_backend_publication import prepare_publication
 from test_backend_submissions import campaign_id as campaign_id
@@ -40,9 +42,19 @@ async def test_publisher_reads_sanitized_and_sends_only_confirmed_post(monkeypat
     bot.get_upload_url.return_value = SimpleNamespace(
         url="https://upload.example.org/x"
     )
-    bot.send_message.return_value = SimpleNamespace(
-        message=SimpleNamespace(body=SimpleNamespace(mid="message-1"))
+    bot.api_url, bot.params = "http://localhost:8080", {}
+    session = UploadSession(
+        UploadResponse(
+            {
+                "message": {
+                    "recipient": {"chat_id": 123, "chat_type": "chat"},
+                    "timestamp": 1,
+                    "body": {"mid": "message-1", "seq": 1},
+                }
+            }
+        )
     )
+    bot.ensure_session.return_value = session
     upload = AsyncMock(return_value="synthetic-upload-result")
     monkeypatch.setattr("backend.max_publisher.upload_image", upload)
     monkeypatch.setattr("backend.max_publisher.asyncio.sleep", AsyncMock())
@@ -67,8 +79,11 @@ async def test_publisher_reads_sanitized_and_sends_only_confirmed_post(monkeypat
         allowed_hosts=publisher.upload_hosts,
         emulator_origin=None,
     )
-    assert bot.send_message.await_args.kwargs["chat_id"] == 123
-    assert bot.send_message.await_args.kwargs["attachments"][0].type == UploadType.IMAGE
+    url, request = session.calls[0]
+    assert url == "http://localhost:8080/messages"
+    assert request["params"] == {"chat_id": 123}
+    assert request["json"]["attachments"][0]["type"] == UploadType.IMAGE
+    assert request["allow_redirects"] is False
 
 
 @pytest.mark.anyio
@@ -87,7 +102,7 @@ async def test_corrupt_sanitized_image_never_reaches_max():
             attempt
         )
     bot.get_upload_url.assert_not_awaited()
-    bot.send_message.assert_not_awaited()
+    bot.ensure_session.assert_not_awaited()
 
 
 class UploadResponse:
@@ -106,6 +121,9 @@ class UploadResponse:
         data, self.value = self.value[:size], self.value[size:]
         return data
 
+    async def json(self, *, content_type=None):
+        return self.value
+
 
 class UploadSession:
     def __init__(self, response):
@@ -121,6 +139,33 @@ class UploadSession:
     def post(self, url, **kwargs):
         self.calls.append((url, kwargs))
         return self.response
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "status,code,error",
+    [
+        (400, "attachment.not.ready", AttachmentNotReady),
+        (400, "request.failed", ValueError),
+        (429, "rate.limit.exceeded", ValueError),
+        (503, "attachment.not.ready", ValueError),
+    ],
+)
+async def test_only_explicit_attachment_rejection_is_retryable(status, code, error):
+    session = UploadSession(UploadResponse({"code": code}, status=status))
+    bot = SimpleNamespace(
+        api_url="http://localhost:8080",
+        params={},
+        ensure_session=AsyncMock(return_value=session),
+    )
+    publisher = MaxPublisher(bot, Mock(), chat_id=123, upload_hosts=frozenset())
+    attachment = AttachmentUpload(
+        type=UploadType.IMAGE,
+        payload=AttachmentPayload(token="synthetic-upload-result"),
+    )
+    with pytest.raises(error):
+        await publisher.send_prepared(attachment)
+    assert len(session.calls) == 1
 
 
 @pytest.mark.anyio

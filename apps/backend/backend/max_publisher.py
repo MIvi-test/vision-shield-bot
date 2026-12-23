@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 
 import aiohttp
 from maxapi.enums import UploadType
+from maxapi.methods.types.sended_message import SendedMessage
 from maxapi.types import AttachmentUpload
 from maxapi.types.attachments.upload import AttachmentPayload
 from sqlalchemy import or_, select
@@ -15,7 +16,7 @@ from backend.database import InboxEvent, PublicationOperation, Submission
 from backend.fetcher import attachment_connector, checked_attachment_url
 from backend.max_endpoints import MockOrigin
 from backend.preview import read_preview
-from backend.publication import PublicationAttempt
+from backend.publication import AttachmentNotReady, PublicationAttempt
 
 
 def pending_publications(engine, *, source_id: str, bot_id: int, limit: int = 100):
@@ -120,10 +121,23 @@ class MaxPublisher:
         return attachment
 
     async def send_prepared(self, attachment: AttachmentUpload) -> str:
-        result = await self.bot.send_message(
-            chat_id=self.chat_id, attachments=[attachment]
-        )
-        if result is None or result.message.body is None:
+        # SendMessage hides attachment.not.ready even with SDK retries disabled.
+        session = await self.bot.ensure_session()
+        async with session.post(
+            f"{self.bot.api_url}/messages",
+            params={**self.bot.params, "chat_id": self.chat_id},
+            json={"attachments": [attachment.model_dump(mode="json")]},
+            allow_redirects=False,
+        ) as response:
+            if response.status != 400 and not 200 <= response.status < 300:
+                raise ValueError("MAX did not confirm the post")
+            raw = await response.json(content_type=None)
+            if response.status == 400:
+                if isinstance(raw, dict) and raw.get("code") == "attachment.not.ready":
+                    raise AttachmentNotReady
+                raise ValueError("MAX did not confirm the post")
+            result = SendedMessage.model_validate(raw)
+        if result.message.body is None:
             raise ValueError("MAX did not confirm the post")
         return result.message.body.mid
 
