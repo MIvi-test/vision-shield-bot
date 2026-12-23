@@ -47,7 +47,7 @@ def prepare_review(db_engine, campaign_id):
             PanelAccount(
                 id=moderator_id,
                 username="moderator",
-                password_hash="unused",
+                password_hash="unused",  # noqa: S106 - fixture never authenticates
                 role="moderator",
                 active=True,
             )
