@@ -1,4 +1,4 @@
-"""Exercise S2 Backend processes in Compose with an explicit golden media boundary."""
+"""Exercise S2 Backend and the optional browser and media worker in Compose."""
 
 import argparse
 import hashlib
@@ -36,15 +36,22 @@ PROCESSES = (
 
 class S2BackendSmoke(ComposeSmoke):
     def __init__(
-        self, work: Path, artifacts: Path, emulator: Path, *, media_worker: bool = False
+        self,
+        work: Path,
+        artifacts: Path,
+        emulator: Path,
+        *,
+        media_worker: bool = False,
+        browser: bool = False,
     ):
         self.emulator_context = emulator
         self.media_worker = media_worker
+        self.browser_origin = ""
         require(
             (emulator / "apps/max-emulator/emulator_fixtures.py").is_file(),
             "S2 emulator checkout required (PR #37), not emulator v0",
         )
-        super().__init__(work, artifacts)
+        super().__init__(work, artifacts, panel=browser, browser=browser)
         self.credentials.update(
             MAX_EMULATOR_MANAGEMENT_TOKEN=secrets.token_hex(24),
             PANEL_PASSWORD=secrets.token_urlsafe(24),
@@ -67,10 +74,16 @@ class S2BackendSmoke(ComposeSmoke):
             if service == "backend":
                 rows += [
                     "    environment:",
-                    "      BACKEND_ALLOWED_ORIGINS: http://localhost",
+                    "      BACKEND_ALLOWED_ORIGINS: ${S2_SMOKE_ORIGINS}",
                 ]
         if media_worker:
             rows += ["  media-worker:", f"    image: {self.project}-media-worker:smoke"]
+        if browser:
+            rows += [
+                "  moderator-ui:",
+                f"    image: {self.project}-panel:smoke",
+                '    ports: !override ["127.0.0.1::8080"]',
+            ]
         rows += ["  rabbitmq:", '    ports: !override ["127.0.0.1::5672"]']
         override.write_text("\n".join(rows) + "\n")
         self.command = [
@@ -92,6 +105,8 @@ class S2BackendSmoke(ComposeSmoke):
         ]
         if media_worker:
             self.command.extend(["--profile", "media"])
+        if browser:
+            self.command.extend(["--profile", "frontend"])
         self.panel_http = urllib.request.build_opener(
             urllib.request.ProxyHandler({}),
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
@@ -113,6 +128,7 @@ class S2BackendSmoke(ComposeSmoke):
             stream.write(
                 f"S2_EMULATOR_CONTEXT={self.emulator_context}\nBACKEND_PUBLICATION_CHAT_ID=-2001\n"
             )
+            stream.write(f"S2_SMOKE_ORIGINS=http://localhost{self.browser_origin}\n")
 
     def control(self, path: str, body=None):
         headers = {
@@ -306,6 +322,8 @@ class S2BackendSmoke(ComposeSmoke):
                 and worker["user"] == "10001:10001",
                 "Media worker must use its own roles on the isolated network",
             )
+        if self.browser:
+            images.append("moderator-ui")
         self.run("build", *images, timeout=900)
         print("Starting isolated S2 Backend processes", flush=True)
         self.run(
@@ -329,6 +347,13 @@ class S2BackendSmoke(ComposeSmoke):
         )
         self.write_environment(str(UUID(campaign.removeprefix("BACKEND_CAMPAIGN_ID="))))
         self.run("up", "--no-build", "-d", "--no-deps", "bot")
+        if self.browser:
+            self.browser_origin = "," + self.url("moderator-ui", "8080")
+            self.write_environment(
+                str(UUID(campaign.removeprefix("BACKEND_CAMPAIGN_ID=")))
+            )
+            self.run("up", "--no-build", "-d", "--no-deps", "--wait", "backend")
+            self.panel_url = self.url("backend", "8000")
         self.run(
             "exec",
             "-T",
@@ -416,10 +441,20 @@ class S2BackendSmoke(ComposeSmoke):
             expected=403,
         )
         decision = {"decision": "approve", "version": detail["version"]}
-        result = self.panel_request(
-            f"/submissions/{submission_id}/decision", decision, csrf=login["csrf_token"]
-        )
-        require(result["status"] == "approved", "Approval failed")
+        if self.browser:
+            api_url = self.panel_url
+            self.panel_url = self.browser_origin.removeprefix(",")
+            try:
+                self.browser_acceptance("sprint_two.cjs")
+            finally:
+                self.panel_url = api_url
+        else:
+            result = self.panel_request(
+                f"/submissions/{submission_id}/decision",
+                decision,
+                csrf=login["csrf_token"],
+            )
+            require(result["status"] == "approved", "Approval failed")
         conflict = self.panel_request(
             f"/submissions/{submission_id}/decision",
             decision,
@@ -505,6 +540,8 @@ class S2BackendSmoke(ComposeSmoke):
 
         if self.media_worker:
             self.check_media_rejections(file["file_id"])
+            if self.browser:
+                self.browser_rejection()
 
     def check_media_rejections(self, valid_file_id):
         self.send(file_id=valid_file_id)
@@ -533,11 +570,45 @@ class S2BackendSmoke(ComposeSmoke):
             "Real media-worker: corrupt PNG rejected; duplicate stopped by Fetcher"
         )
 
+    def browser_rejection(self):
+        image = self.control(
+            "/files?name=second.jpg", (FIXTURES / "sanitized.jpg").read_bytes()
+        )
+        self.send(file_id=image["file_id"])
+        self.until(
+            lambda: (
+                self.sql(
+                    "SELECT count(*) FROM submissions WHERE status='review_required'"
+                )
+                == 1
+            ),
+            "second real preview for manual rejection",
+        )
+        self.panel_url = self.browser_origin.removeprefix(",")
+        self.browser_acceptance("sprint_two.cjs", "--reject")
+        self.until(
+            lambda: (
+                self.sql(
+                    "SELECT count(*) FROM audit_events WHERE reason_code='MODERATOR_REJECTED_OTHER'"
+                )
+                == 1
+            ),
+            "manual rejection",
+        )
+        require(
+            self.sql("SELECT count(*) FROM publication_operations") == 1,
+            "Manually rejected photo created a publication",
+        )
+        self.passed(
+            "Chromium: manual rejection with internal comment through real media-worker"
+        )
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--emulator-context", type=Path, required=True)
     parser.add_argument("--media-worker", action="store_true")
+    parser.add_argument("--browser", action="store_true")
     args = parser.parse_args()
     sys.path.insert(0, str(ROOT / "apps/backend"))
     signal.signal(signal.SIGTERM, interrupted)
@@ -549,6 +620,7 @@ def main():
             work_root,
             args.emulator_context.resolve(),
             media_worker=args.media_worker,
+            browser=args.browser,
         )
         error = ""
         try:
@@ -578,6 +650,8 @@ def main():
             ]
             if args.media_worker:
                 images.append(f"{smoke.project}-media-worker:smoke")
+            if args.browser:
+                images.append(f"{smoke.project}-panel:smoke")
             subprocess.run(
                 ["docker", "image", "rm", *images], check=False, capture_output=True
             )

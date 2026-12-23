@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { ReviewDecision } from './ReviewDecision'
+import type { Decision } from './ReviewDecision'
 
 interface Identity {
   user: { id: string; username: string; role: string }
@@ -27,13 +29,15 @@ const messages: Record<string, string> = {
 }
 class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) { super(message); this.status = status }
+  code: string
+  constructor(status: number, code: string, message: string) { super(message); this.status = status; this.code = code }
 }
 async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch('/api' + path, { ...options, credentials: 'same-origin' })
   if (!response.ok) {
     const body = await response.json().catch(() => ({})) as { code?: string }
-    throw new ApiError(response.status, messages[body.code ?? ''] ?? 'Не удалось выполнить запрос.')
+    const code = body.code ?? ''
+    throw new ApiError(response.status, code, messages[code] ?? 'Не удалось выполнить запрос.')
   }
   return response.status === 204 ? undefined as T : response.json() as Promise<T>
 }
@@ -50,6 +54,7 @@ function App() {
   const [items, setItems] = useState<Submission[]>([])
   const [cursor, setCursor] = useState<string | null>(null)
   const [detail, setDetail] = useState<Detail | null>(null)
+  const [decisionNotice, setDecisionNotice] = useState('')
   const [loading, setLoading] = useState(true)
   const pending = useRef<AbortController | null>(null)
 
@@ -109,12 +114,48 @@ function App() {
     } catch (e) { failure(e) } finally { setBusy(false) }
   }
   async function open(id: string) {
+    setDecisionNotice('')
+    setDetail(null)
     pending.current?.abort()
     const controller = new AbortController(); pending.current = controller
     setLoading(true); setError('')
     try { const value = await api<Detail>('/submissions/' + encodeURIComponent(id), { signal: controller.signal }); if (!controller.signal.aborted) setDetail(value) }
     catch (e) { if (!controller.signal.aborted) failure(e) }
     finally { if (!controller.signal.aborted) setLoading(false) }
+  }
+
+  async function submitDecision(decision: Decision) {
+    if (!detail || !identity || busy) return
+    const path = '/submissions/' + encodeURIComponent(detail.id)
+    setBusy(true)
+    setError('')
+    setDecisionNotice('')
+    try {
+      await api(path + '/decision', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': identity.csrf_token },
+        body: JSON.stringify({ ...decision, version: detail.version }),
+      })
+      setDecisionNotice('Решение сохранено.')
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 409)) {
+        failure(e)
+        setBusy(false)
+        return
+      }
+      setDecisionNotice(e.code === 'version_conflict'
+        ? 'Заявка изменилась. Проверьте обновлённую карточку перед новым решением.'
+        : 'Решение для этой заявки больше недоступно.')
+    }
+    try {
+      // Clear outdated controls before refreshing. A failed refresh must not
+      // leave an actionable copy with the old version on screen.
+      setDetail(null)
+      setDetail(await api<Detail>(path))
+      await load()
+    } catch (e) {
+      failure(e)
+    } finally { setBusy(false) }
   }
 
   if (starting) return <main><h1>Панель модератора</h1><p role="status">Проверяем сессию…</p></main>
@@ -127,15 +168,22 @@ function App() {
       <button type="submit" disabled={busy}>{busy ? 'Входим…' : 'Войти'}</button>
     </form></section> : <>
       <section aria-label="Список заявок">
-        <div className="toolbar"><h2>Заявки</h2><label>Статус<select value={filter} onChange={e => { setItems([]); setCursor(null); setDetail(null); setLoading(true); setError(''); setFilter(e.target.value) }}><option value="">Все статусы</option>{Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><button disabled={loading} onClick={() => { setDetail(null); setLoading(true); setError(''); void load() }}>Обновить</button></div>
+        <div className="toolbar"><h2>Заявки</h2><label>Статус<select disabled={busy} value={filter} onChange={e => { setItems([]); setCursor(null); setDetail(null); setLoading(true); setError(''); setFilter(e.target.value) }}><option value="">Все статусы</option>{Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><button disabled={loading || busy} onClick={() => { setDetail(null); setLoading(true); setError(''); void load() }}>Обновить</button></div>
         {loading && <p role="status">Загрузка…</p>}
         {!loading && items.length === 0 && !error && <p>Заявок пока нет.</p>}
-        {items.length > 0 && <div className="table-wrap"><table><thead><tr><th>ID заявки</th><th>Создана</th><th>Статус</th><th>Версия</th></tr></thead><tbody>{items.map(row => <tr key={row.id}><td><button className="link" onClick={() => void open(row.id)}>{row.id}</button></td><td>{date(row.created_at)}</td><td>{statuses[row.status] ?? row.status}</td><td>{row.version}</td></tr>)}</tbody></table></div>}
-        {cursor && <button disabled={loading} onClick={() => { setLoading(true); setError(''); void load(cursor) }}>Загрузить ещё</button>}
+        {items.length > 0 && <div className="table-wrap"><table><thead><tr><th>ID заявки</th><th>Создана</th><th>Статус</th><th>Версия</th></tr></thead><tbody>{items.map(row => <tr key={row.id}><td><button className="link" disabled={busy} onClick={() => void open(row.id)}>{row.id}</button></td><td>{date(row.created_at)}</td><td>{statuses[row.status] ?? row.status}</td><td>{row.version}</td></tr>)}</tbody></table></div>}
+        {cursor && <button disabled={loading || busy} onClick={() => { setLoading(true); setError(''); void load(cursor) }}>Загрузить ещё</button>}
       </section>
-      {detail && <section aria-label="Карточка заявки"><h2>Карточка заявки</h2><button onClick={() => setDetail(null)}>Закрыть карточку</button><dl>
+      {decisionNotice && <p role="status">{decisionNotice}</p>}
+      {detail && <section aria-label="Карточка заявки"><h2>Карточка заявки</h2><button disabled={busy} onClick={() => { setDetail(null); setDecisionNotice('') }}>Закрыть карточку</button><dl>
         <dt>ID</dt><dd>{detail.id}</dd><dt>Автор</dt><dd>{detail.author_ref}</dd><dt>Кампания</dt><dd>{detail.campaign_id}</dd><dt>Статус</dt><dd>{statuses[detail.status] ?? detail.status}</dd><dt>Версия</dt><dd>{detail.version}</dd><dt>Согласие</dt><dd>{detail.consent ? `${detail.consent.rules_version} · ${date(detail.consent.accepted_at)}` : 'Не получено'}</dd>
-      </dl><h3>История статусов</h3><ol>{detail.history.map(entry => <li key={entry.id}>{date(entry.occurred_at)}: {entry.from_status ?? 'создание'} → {entry.to_status} · {entry.reason_code ?? 'без кода'} · {entry.actor}</li>)}</ol></section>}
+      </dl>
+      {(detail.status === 'review_required' || detail.status === 'approved' || detail.history.some(entry => entry.to_status === 'review_required')) && (
+        <ReviewDecision key={`${detail.id}:${detail.version}`} id={detail.id} busy={busy}
+          canDecide={detail.status === 'review_required' && ['admin', 'moderator'].includes(identity.user.role)}
+          onDecision={submitDecision} />
+      )}
+      <h3>История статусов</h3><ol>{detail.history.map(entry => <li key={entry.id}>{date(entry.occurred_at)}: {entry.from_status ?? 'создание'} → {entry.to_status} · {entry.reason_code ?? 'без кода'} · {entry.actor}</li>)}</ol></section>}
     </>}
   </main>
 }
