@@ -35,13 +35,16 @@ PROCESSES = (
 
 
 class S2BackendSmoke(ComposeSmoke):
-    def __init__(self, work: Path, artifacts: Path, emulator: Path):
+    def __init__(
+        self, work: Path, artifacts: Path, emulator: Path, *, browser: bool = False
+    ):
         self.emulator_context = emulator
+        self.browser_origin = ""
         require(
             (emulator / "apps/max-emulator/emulator_fixtures.py").is_file(),
             "S2 emulator checkout required (PR #37), not emulator v0",
         )
-        super().__init__(work, artifacts)
+        super().__init__(work, artifacts, panel=browser, browser=browser)
         self.credentials.update(
             MAX_EMULATOR_MANAGEMENT_TOKEN=secrets.token_hex(24),
             PANEL_PASSWORD=secrets.token_urlsafe(24),
@@ -61,8 +64,14 @@ class S2BackendSmoke(ComposeSmoke):
             if service == "backend":
                 rows += [
                     "    environment:",
-                    "      BACKEND_ALLOWED_ORIGINS: http://localhost",
+                    "      BACKEND_ALLOWED_ORIGINS: ${S2_SMOKE_ORIGINS}",
                 ]
+        if browser:
+            rows += [
+                "  moderator-ui:",
+                f"    image: {self.project}-panel:smoke",
+                '    ports: !override ["127.0.0.1::8080"]',
+            ]
         rows += ["  rabbitmq:", '    ports: !override ["127.0.0.1::5672"]']
         override.write_text("\n".join(rows) + "\n")
         self.command = [
@@ -83,6 +92,8 @@ class S2BackendSmoke(ComposeSmoke):
             "--profile",
             "s2-emulator",
         ]
+        if browser:
+            self.command.extend(["--profile", "frontend"])
         self.panel_http = urllib.request.build_opener(
             urllib.request.ProxyHandler({}),
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
@@ -104,6 +115,7 @@ class S2BackendSmoke(ComposeSmoke):
             stream.write(
                 f"S2_EMULATOR_CONTEXT={self.emulator_context}\nBACKEND_PUBLICATION_CHAT_ID=-2001\n"
             )
+            stream.write(f"S2_SMOKE_ORIGINS=http://localhost{self.browser_origin}\n")
 
     def control(self, path: str, body=None):
         headers = {
@@ -285,9 +297,10 @@ class S2BackendSmoke(ComposeSmoke):
             "Mock Compose: separated credentials, enforced shared Redis, no real MAX token"
         )
         print("Building Backend, S2 emulator and storage images", flush=True)
-        self.run(
-            "build", "backend", "max-emulator", "minio", "storage-init", timeout=900
-        )
+        images = ["backend", "max-emulator", "minio", "storage-init"]
+        if self.browser:
+            images.append("moderator-ui")
+        self.run("build", *images, timeout=900)
         print("Starting isolated S2 Backend processes", flush=True)
         self.run(
             "up", "--no-build", "-d", "--wait", "--wait-timeout", "180", timeout=240
@@ -310,6 +323,13 @@ class S2BackendSmoke(ComposeSmoke):
         )
         self.write_environment(str(UUID(campaign.removeprefix("BACKEND_CAMPAIGN_ID="))))
         self.run("up", "--no-build", "-d", "--no-deps", "bot")
+        if self.browser:
+            self.browser_origin = "," + self.url("moderator-ui", "8080")
+            self.write_environment(
+                str(UUID(campaign.removeprefix("BACKEND_CAMPAIGN_ID=")))
+            )
+            self.run("up", "--no-build", "-d", "--no-deps", "--wait", "backend")
+            self.panel_url = self.url("backend", "8000")
         self.run(
             "exec",
             "-T",
@@ -379,10 +399,20 @@ class S2BackendSmoke(ComposeSmoke):
             expected=403,
         )
         decision = {"decision": "approve", "version": detail["version"]}
-        result = self.panel_request(
-            f"/submissions/{submission_id}/decision", decision, csrf=login["csrf_token"]
-        )
-        require(result["status"] == "approved", "Approval failed")
+        if self.browser:
+            api_url = self.panel_url
+            self.panel_url = self.browser_origin.removeprefix(",")
+            try:
+                self.browser_acceptance("sprint_two.cjs")
+            finally:
+                self.panel_url = api_url
+        else:
+            result = self.panel_request(
+                f"/submissions/{submission_id}/decision",
+                decision,
+                csrf=login["csrf_token"],
+            )
+            require(result["status"] == "approved", "Approval failed")
         conflict = self.panel_request(
             f"/submissions/{submission_id}/decision",
             decision,
@@ -468,13 +498,16 @@ class S2BackendSmoke(ComposeSmoke):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--emulator-context", type=Path, required=True)
+    parser.add_argument("--browser", action="store_true")
     args = parser.parse_args()
     sys.path.insert(0, str(ROOT / "apps/backend"))
     signal.signal(signal.SIGTERM, interrupted)
     work_root = ROOT / "tmp/s2-backend-smoke"
     work_root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="work-", dir=work_root) as work:
-        smoke = S2BackendSmoke(Path(work), work_root, args.emulator_context.resolve())
+        smoke = S2BackendSmoke(
+            Path(work), work_root, args.emulator_context.resolve(), browser=args.browser
+        )
         error = ""
         try:
             smoke.execute()
@@ -501,6 +534,8 @@ def main():
                 f"{smoke.project}-{component}:smoke"
                 for component in ("backend", "max-emulator", "minio", "storage-init")
             ]
+            if args.browser:
+                images.append(f"{smoke.project}-panel:smoke")
             subprocess.run(
                 ["docker", "image", "rm", *images], check=False, capture_output=True
             )
