@@ -28,7 +28,7 @@ docker compose -f compose.yaml -f compose.s2-emulator.yaml \
 
 ```bash
 uv run --locked python infra/scripts/smoke_s2_backend.py \
-  --media-worker --emulator-context "$S2_EMULATOR_CONTEXT"
+  --media-worker --browser --emulator-context "$S2_EMULATOR_CONTEXT"
 uv run --locked --group media pytest -q tests/test_media_decoder.py
 ```
 
@@ -37,6 +37,8 @@ uv run --locked --group media pytest -q tests/test_media_decoder.py
 
 Аудит зависимостей обнаруживает
 [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9)
-в Pillow 13.0.0. Исправленного релиза в advisory пока нет. Worker не
+в Pillow 13.0.0. Исправленного релиза в advisory пока нет.
+[Исправление upstream](https://github.com/python-pillow/Pillow/commit/f1d7ae17507a9131ee5f7599dd045a6ef4d40e08)
+есть в исходниках Pillow. Worker не
 вызывает затронутый ImageMath и не декодирует TIFF. Запись оставлена в
 аудите. PR остаётся черновиком до решения Dev3 и Dev4 по зависимости.

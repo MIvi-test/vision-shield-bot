@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import os
 import signal
 import subprocess
@@ -205,6 +206,7 @@ def handle(channel, method, properties, body, *, queue, schemas, profile, enviro
 
 
 def main():
+    logging.getLogger("pika").setLevel(logging.CRITICAL)
     schemas, profile = load_contracts()
     environment = {
         "MEDIA_STORAGE_ENDPOINT": os.environ.get(
