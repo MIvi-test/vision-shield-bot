@@ -47,14 +47,14 @@ def bot_router(  # noqa: C901 - includes nested API handlers
         request: Request,
         marker: Annotated[int | None, Query(ge=0, le=2**63 - 1)] = None,
         limit: Annotated[int, Query(ge=1, le=1000)] = 100,
-        timeout: Annotated[int, Query(ge=0, le=90)] = 30,
+        poll_seconds: Annotated[int, Query(alias="timeout", ge=0, le=90)] = 30,
         types: str | None = None,
     ):
         selected_types = set(types.split(",")) if types else set()
-        if not timeout:
-            return await state.poll(marker, limit, timeout, selected_types)
+        if not poll_seconds:
+            return await state.poll(marker, limit, poll_seconds, selected_types)
         polling = asyncio.create_task(
-            state.poll(marker, limit, timeout, selected_types)
+            state.poll(marker, limit, poll_seconds, selected_types)
         )
         disconnect = asyncio.create_task(wait_for_disconnect(request))
         try:

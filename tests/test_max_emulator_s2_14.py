@@ -84,6 +84,11 @@ async def stats(client, key="r"):
     )
 
 
+async def wait_for_trigger(client, key="r"):
+    while not (await stats(client, key))["triggered"]:  # noqa: ASYNC110 - HTTP polling
+        await asyncio.sleep(0.001)
+
+
 async def messages(client):
     return (
         (await client.get(HISTORY, headers=CONTROL))
@@ -193,8 +198,7 @@ async def test_fault_09_snapshot_and_delete(client):
     await install(client, phase="after_effect", max_triggers=1)
     task = asyncio.create_task(client.get("/me"))
     async with asyncio.timeout(1):
-        while not (await stats(client, "pause"))["triggered"]:
-            await asyncio.sleep(0.001)
+        await wait_for_trigger(client, "pause")
     assert (await client.post(PROFILE + "/reset", headers=CONTROL)).status_code == 409
     assert (
         await client.patch(RULES + "/pause", headers=CONTROL, json={"enabled": False})
@@ -456,8 +460,7 @@ async def test_cancel_keeps_quota_and_active_configuration(client):
     )
     pending = asyncio.create_task(client.get("/me"))
     async with asyncio.timeout(1):
-        while not (await stats(client))["triggered"]:
-            await asyncio.sleep(0.001)
+        await wait_for_trigger(client)
     pending.cancel()
     with pytest.raises(asyncio.CancelledError):
         await pending
@@ -528,8 +531,7 @@ async def test_state_reset_waits_for_fault(client, file_request):
     )
     pending = asyncio.create_task(call)
     async with asyncio.timeout(2):
-        while not (await stats(client))["triggered"]:
-            await asyncio.sleep(0.001)
+        await wait_for_trigger(client)
     assert (await client.delete("/__test__/state", headers=CONTROL)).status_code == 409
     assert (await pending).is_success
     assert (await client.delete("/__test__/state", headers=CONTROL)).is_success

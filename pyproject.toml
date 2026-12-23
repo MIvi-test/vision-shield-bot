@@ -36,7 +36,34 @@ target-version = "py314"
 line-length = 88
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "I"]
+select = [
+    "E4", "E7", "E9", "F", "I",
+    "ASYNC", "B", "C901", "PERF", "S", "SIM", "UP",
+    "RUF006", "RUF012", "RUF013", "RUF043",
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends"]
+
+[tool.ruff.lint.per-file-ignores]
+# The polling API exposes a timeout parameter.
+"apps/backend/backend/{polling,durable_polling}.py" = ["ASYNC109"]
+# Emulator v0 has a synthetic local default for standalone development.
+"apps/max-emulator/max_emulator.py" = ["S105", "ASYNC109"]
+# Test assertions.
+"tests/**/*.py" = ["S101"]
+"infra/scripts/smoke_rabbitmq.py" = ["S101", "S603"]
+# Local tools launch fixed commands with argument lists.
+"infra/scripts/smoke_compose.py" = ["S603", "S310"]
+"infra/scripts/smoke_pipeline.py" = ["S603"]
+"infra/scripts/smoke_moderator_ui.py" = ["S603", "S607", "S108"]
+"apps/cv-worker/research/bench_cpu.py" = ["S603"]
+# urllib requests to the local broker and Wikimedia.
+"infra/rabbitmq/bootstrap.py" = ["S310"]
+"datasets/tools/commons.py" = ["S310"]
 
 [tool.ty.src]
 exclude = ["apps/cv-worker/research"]

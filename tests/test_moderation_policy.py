@@ -132,7 +132,7 @@ def test_campaign_file_name_and_rules(path: Path) -> None:
 
     categories = [item["category"] for item in policy["cv"]["prohibited"]]
     assert len(categories) == len(set(categories))
-    assert MANDATORY_PROHIBITED <= set(categories)
+    assert set(categories) >= MANDATORY_PROHIBITED
 
     t = policy["cv"]["thresholds"]
     if t["calibrated"]:

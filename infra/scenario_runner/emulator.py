@@ -179,7 +179,7 @@ class Emulator:
                 record["response"] = "timeout"
                 # The handler may still commit a post after its client disconnected.
                 # The enclosing step/group deadline also bounds this wait.
-                while (await self.api("/state"))["active_faults"]:
+                while (await self.api("/state"))["active_faults"]:  # noqa: ASYNC110 - remote HTTP state
                     await asyncio.sleep(0.025)
             record["expected_response"] = args["expected_error"]
             if record["response"] != args["expected_error"]:

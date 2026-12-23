@@ -72,7 +72,7 @@ async def step_once(
             if kind == "parallel":
                 await parallel(adapter, step, path, record)
             elif kind == "wait_for":
-                while not await predicate(adapter, step["wait_for"], record):
+                while not await predicate(adapter, step["wait_for"], record):  # noqa: ASYNC110 - external predicate
                     await asyncio.sleep(0.025)
             elif kind == "finish_if":
                 if await predicate(adapter, step["finish_if"], record):
