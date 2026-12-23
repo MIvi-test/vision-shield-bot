@@ -35,8 +35,11 @@ PROCESSES = (
 
 
 class S2BackendSmoke(ComposeSmoke):
-    def __init__(self, work: Path, artifacts: Path, emulator: Path):
+    def __init__(
+        self, work: Path, artifacts: Path, emulator: Path, *, media_worker: bool = False
+    ):
         self.emulator_context = emulator
+        self.media_worker = media_worker
         require(
             (emulator / "apps/max-emulator/emulator_fixtures.py").is_file(),
             "S2 emulator checkout required (PR #37), not emulator v0",
@@ -48,6 +51,9 @@ class S2BackendSmoke(ComposeSmoke):
         )
         self.write_environment()
         overlay = ROOT / "compose.s2-emulator.yaml"
+        files = ["-f", str(overlay)]
+        if media_worker:
+            files.extend(["-f", str(ROOT / "compose.media-worker.yaml")])
         for key in re.findall(r"\$\{(\w+)", overlay.read_text()):
             self.environment.pop(key, None)
         override = work / "override.yaml"
@@ -63,6 +69,8 @@ class S2BackendSmoke(ComposeSmoke):
                     "    environment:",
                     "      BACKEND_ALLOWED_ORIGINS: http://localhost",
                 ]
+        if media_worker:
+            rows += ["  media-worker:", f"    image: {self.project}-media-worker:smoke"]
         rows += ["  rabbitmq:", '    ports: !override ["127.0.0.1::5672"]']
         override.write_text("\n".join(rows) + "\n")
         self.command = [
@@ -74,8 +82,7 @@ class S2BackendSmoke(ComposeSmoke):
             str(self.env_file),
             "-f",
             str(ROOT / "compose.yaml"),
-            "-f",
-            str(overlay),
+            *files,
             "-f",
             str(override),
             "-p",
@@ -83,6 +90,8 @@ class S2BackendSmoke(ComposeSmoke):
             "--profile",
             "s2-emulator",
         ]
+        if media_worker:
+            self.command.extend(["--profile", "media"])
         self.panel_http = urllib.request.build_opener(
             urllib.request.ProxyHandler({}),
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
@@ -285,9 +294,19 @@ class S2BackendSmoke(ComposeSmoke):
             "Mock Compose: separated credentials, enforced shared Redis, no real MAX token"
         )
         print("Building Backend, S2 emulator and storage images", flush=True)
-        self.run(
-            "build", "backend", "max-emulator", "minio", "storage-init", timeout=900
-        )
+        images = ["backend", "max-emulator", "minio", "storage-init"]
+        if self.media_worker:
+            images.append("media-worker")
+            worker = config["media-worker"]
+            require(
+                set(worker["environment"])
+                == {"MEDIA_STORAGE_PASSWORD", "MEDIA_BROKER_PASSWORD"}
+                and set(worker["networks"]) == {"processing"}
+                and worker["read_only"]
+                and worker["user"] == "10001:10001",
+                "Media worker must use its own roles on the isolated network",
+            )
+        self.run("build", *images, timeout=900)
         print("Starting isolated S2 Backend processes", flush=True)
         self.run(
             "up", "--no-build", "-d", "--wait", "--wait-timeout", "180", timeout=240
@@ -349,7 +368,7 @@ class S2BackendSmoke(ComposeSmoke):
         self.passed(
             "Container bot/notifier: consent; Fetcher: original in MinIO; dispatcher: confirmed media task"
         )
-        submission_id = self.golden_media()
+        submission_id = "" if self.media_worker else self.golden_media()
         self.until(
             lambda: (
                 self.sql(
@@ -359,6 +378,14 @@ class S2BackendSmoke(ComposeSmoke):
             ),
             "review state",
         )
+        if self.media_worker:
+            submission_id = str(
+                UUID(
+                    self.sql(
+                        "SELECT to_json(id) FROM submissions WHERE status='review_required'"
+                    )
+                )
+            )
         self.panel_request(f"/submissions/{submission_id}/preview", expected=401)
         login = self.panel_request(
             "/auth/login",
@@ -368,11 +395,21 @@ class S2BackendSmoke(ComposeSmoke):
             },
         )
         detail = self.panel_request(f"/submissions/{submission_id}")
-        require(
-            self.panel_request(f"/submissions/{submission_id}/preview")
-            == (FIXTURES / "sanitized.jpg").read_bytes(),
-            "API preview bytes mismatch",
-        )
+        preview = self.panel_request(f"/submissions/{submission_id}/preview")
+        if self.media_worker:
+            require(
+                preview.startswith(b"\xff\xd8\xff") and preview.endswith(b"\xff\xd9"),
+                "Preview is not JPEG",
+            )
+            require(
+                preview != (FIXTURES / "original.png").read_bytes(),
+                "Original reached the preview",
+            )
+        else:
+            require(
+                preview == (FIXTURES / "sanitized.jpg").read_bytes(),
+                "API preview bytes mismatch",
+            )
         self.panel_request(
             f"/submissions/{submission_id}/decision",
             {"decision": "approve", "version": detail["version"]},
@@ -390,8 +427,11 @@ class S2BackendSmoke(ComposeSmoke):
             expected=409,
         )
         require(conflict["code"] == "version_conflict", "Conflict code mismatch")
+        source = (
+            "real media-worker" if self.media_worker else "duplicate-safe golden result"
+        )
         self.passed(
-            "Container result consumer: duplicate-safe golden result; HTTP API: protected JPEG, CSRF, approval and version conflict"
+            f"Container result consumer: {source}; HTTP API: protected JPEG, CSRF, approval and version conflict"
         )
         history = self.until(
             lambda: self.control("/channels/-2001/messages")["messages"],
@@ -409,8 +449,7 @@ class S2BackendSmoke(ComposeSmoke):
             history[0]["body"]["attachments"][0]["payload"]["url"],
         )
         require(
-            published
-            == hashlib.sha256((FIXTURES / "sanitized.jpg").read_bytes()).hexdigest(),
+            published == hashlib.sha256(preview).hexdigest(),
             "Published bytes are not the sanitized JPEG",
         )
         self.until(
@@ -464,17 +503,53 @@ class S2BackendSmoke(ComposeSmoke):
             "Container Publisher/decision notifier: one JPEG post and one notification; restart retains completed operations"
         )
 
+        if self.media_worker:
+            self.check_media_rejections(file["file_id"])
+
+    def check_media_rejections(self, valid_file_id):
+        self.send(file_id=valid_file_id)
+        malformed = self.control("/files?name=broken.png", b"\x89PNG\r\n\x1a\n")
+        self.send(file_id=malformed["file_id"])
+        self.until(
+            lambda: (
+                self.sql(
+                    "SELECT count(DISTINCT reason_code) FROM audit_events "
+                    "WHERE reason_code IN ('DUPLICATE', 'CORRUPTED_IMAGE')"
+                )
+                == 2
+            ),
+            "duplicate and corrupt photo rejection",
+        )
+        require(
+            self.sql("SELECT count(*) FROM publication_operations") == 1
+            and self.sql("SELECT count(*) FROM media_outbox") == 2,
+            "Rejected submission entered publication or duplicate reached Media",
+        )
+        require(
+            len(self.control("/channels/-2001/messages")["messages"]) == 1,
+            "Rejected photo created a post",
+        )
+        self.passed(
+            "Real media-worker: corrupt PNG rejected; duplicate stopped by Fetcher"
+        )
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--emulator-context", type=Path, required=True)
+    parser.add_argument("--media-worker", action="store_true")
     args = parser.parse_args()
     sys.path.insert(0, str(ROOT / "apps/backend"))
     signal.signal(signal.SIGTERM, interrupted)
     work_root = ROOT / "tmp/s2-backend-smoke"
     work_root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="work-", dir=work_root) as work:
-        smoke = S2BackendSmoke(Path(work), work_root, args.emulator_context.resolve())
+        smoke = S2BackendSmoke(
+            Path(work),
+            work_root,
+            args.emulator_context.resolve(),
+            media_worker=args.media_worker,
+        )
         error = ""
         try:
             smoke.execute()
@@ -501,6 +576,8 @@ def main():
                 f"{smoke.project}-{component}:smoke"
                 for component in ("backend", "max-emulator", "minio", "storage-init")
             ]
+            if args.media_worker:
+                images.append(f"{smoke.project}-media-worker:smoke")
             subprocess.run(
                 ["docker", "image", "rm", *images], check=False, capture_output=True
             )

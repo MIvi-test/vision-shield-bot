@@ -20,3 +20,11 @@ CMD ["uvicorn", "backend:create_app", "--factory", "--app-dir", "apps/backend", 
 FROM runtime AS max-emulator
 COPY apps/max-emulator/ apps/max-emulator/
 CMD ["uvicorn", "max_emulator:create_app", "--factory", "--app-dir", "apps/max-emulator", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]
+
+FROM runtime AS media-worker
+USER root
+RUN uv sync --locked --no-dev --group media --no-install-project --no-cache
+COPY apps/media-worker/ apps/media-worker/
+COPY packages/contracts/ packages/contracts/
+USER 10001:10001
+CMD ["python", "apps/media-worker/worker.py"]
