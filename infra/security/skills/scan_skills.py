@@ -330,7 +330,7 @@ def scan(
     output = work / "scan.json"
     output.unlink(missing_ok=True)
     env = {"HOME": str(work), "PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8"}
-    completed = subprocess.run(
+    completed = subprocess.run(  # noqa: S603 - fixed scanner arguments, no shell
         [
             scanner,
             "scan",

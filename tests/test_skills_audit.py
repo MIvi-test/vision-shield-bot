@@ -144,7 +144,7 @@ def test_admission(tmp_path: Path, scenario: str, expected: str | None) -> None:
     )
     scanner.chmod(0o700)
     output = tmp_path / "report"
-    result = subprocess.run(
+    result = subprocess.run(  # noqa: S603 - isolated Python test process
         [
             sys.executable,
             "-I",
@@ -223,7 +223,7 @@ def test_nested_instruction_is_audited(
     scanner.chmod(0o700)
     output = tmp_path / "report"
     candidate_sha, auditor_sha = "1" * 40, "2" * 40
-    result = subprocess.run(
+    result = subprocess.run(  # noqa: S603 - isolated Python test process
         [
             sys.executable,
             "-I",
@@ -264,8 +264,8 @@ def test_nested_instruction_is_audited(
 
 
 def git(repo: Path, *args: str) -> str:
-    return subprocess.check_output(
-        [
+    return subprocess.check_output(  # noqa: S603 - local fixture repository
+        [  # noqa: S607 - git on test runner PATH
             "git",
             "-c",
             "core.hooksPath=/dev/null",
@@ -354,7 +354,7 @@ def test_snapshot_rejects_unsafe_git_entries(
         for index in range(count):
             (skill.parent / f"note-{index}.md").write_bytes(b"x" * size)
     output = repo.parent / "candidate"
-    result = subprocess.run(
+    result = subprocess.run(  # noqa: S603 - isolated Python test process
         [sys.executable, "-I", str(SNAPSHOT), commit(repo), str(output)],
         cwd=repo,
         capture_output=True,
@@ -390,7 +390,7 @@ def test_snapshot_scope(snapshot_repo: Path, change: str, base_drift: bool) -> N
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("# New content\n", encoding="utf-8")
     output = repo.parent / "candidate"
-    result = subprocess.run(
+    result = subprocess.run(  # noqa: S603 - isolated Python test process
         [
             sys.executable,
             "-I",

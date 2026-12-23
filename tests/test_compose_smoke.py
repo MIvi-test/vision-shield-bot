@@ -28,6 +28,7 @@ def test_shell_configuration_cannot_redirect_smoke_to_user_project(
         "COMPOSE_PROFILES",
         "POSTGRES_PASSWORD",
         "MAX_EMULATOR_TOKEN",
+        "MAX_EMULATOR_MANAGEMENT_TOKEN",
         "BACKEND_CAMPAIGN_ID",
         "MAX_BOT_TOKEN",
     ):

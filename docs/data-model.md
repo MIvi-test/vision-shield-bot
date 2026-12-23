@@ -88,6 +88,8 @@ stateDiagram-v2
     validating --> review_required: файл очищен, ручной режим
     validating --> moderating: файл очищен
     validating --> rejected: невалидный файл или дубль
+    validating --> processing_failed: media.failed или подтверждённое исчерпание retry
+    processing_failed --> validating: операторский перезапуск с новой операцией
     moderating --> approved: автоодобрение
     moderating --> rejected: автоотклонение
     moderating --> review_required: неопределённый результат

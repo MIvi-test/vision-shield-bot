@@ -20,7 +20,7 @@ MAX_TOTAL_SIZE = 8 * 1024 * 1024
 
 
 def git(*args: str) -> bytes:
-    return subprocess.check_output(["git", *args], timeout=30)
+    return subprocess.check_output(["git", *args], timeout=30)  # noqa: S603, S607 - git on runner PATH
 
 
 def commit_sha(revision: str) -> str:

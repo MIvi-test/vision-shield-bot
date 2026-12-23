@@ -270,7 +270,7 @@ def load_baseline() -> Scorer:
     def score(data: bytes) -> float:
         with Image.open(io.BytesIO(data)) as im:
             im = im.convert("RGB").resize((224, 224))
-            r, g, b = (sum(c) / len(c) for c in zip(*im.getdata()))
+            r, g, b = (sum(c) / len(c) for c in zip(*im.getdata(), strict=True))
         return g / max(r + g + b, 1.0)
 
     return score

@@ -20,7 +20,13 @@ from backend.database import (
 from backend.durable_polling import DurablePollingBot
 from backend.inbox import InboxStore, ReceivedMessage, normalize_message
 from backend.submissions import register_campaign
-from max_emulator import LOCAL_TOKEN
+from emulator_support import (
+    BOT_TOKEN,
+    MANAGEMENT_HEADERS,
+    add_user,
+    send_events,
+    upload_fixture,
+)
 from maxapi import Bot
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import DataError
@@ -121,9 +127,12 @@ def test_document_creates_candidate_without_download(db_engine, campaign_id):
 
 @pytest.mark.parametrize("slug", ["Uppercase", "has space", "../bad", "-first", ""])
 def test_campaign_slug_matches_policy(db_engine, slug):
-    with Session(db_engine) as session, session.begin():
-        with pytest.raises(ValueError, match="Slug"):
-            register_campaign(session, slug, "v1", "Тестовые правила")
+    with (
+        Session(db_engine) as session,
+        session.begin(),
+        pytest.raises(ValueError, match="Slug"),
+    ):
+        register_campaign(session, slug, "v1", "Тестовые правила")
 
 
 def test_upgrade_preserves_existing_inbox(db_engine):
@@ -310,9 +319,12 @@ def test_photo_caption_cannot_grant_consent(db_engine, campaign_id):
 
 
 def test_rules_version_is_immutable(db_engine, campaign_id):
-    with pytest.raises(ValueError, match="нельзя менять"):
-        with Session(db_engine) as session, session.begin():
-            register_campaign(session, "test", "v1", "Подменённый текст.")
+    with (
+        pytest.raises(ValueError, match="нельзя менять"),
+        Session(db_engine) as session,
+        session.begin(),
+    ):
+        register_campaign(session, "test", "v1", "Подменённый текст.")
     with Session(db_engine) as session:
         rules = session.get(CampaignRules, (campaign_id, "v1"))
         assert rules is not None
@@ -323,23 +335,24 @@ def test_rules_version_is_immutable(db_engine, campaign_id):
 async def test_sdk_photo_agreement_flow_without_fetch(
     db_engine, campaign_id, emulator_url
 ):
-    bot = Bot(token=LOCAL_TOKEN, auto_requests=False)
+    bot = Bot(token=BOT_TOKEN, auto_requests=False)
     bot.set_api_url(emulator_url)
     adapter = DurablePollingBot(bot, store_for(db_engine, campaign_id))
     try:
         async with httpx.AsyncClient(
-            base_url=emulator_url, headers={"Authorization": LOCAL_TOKEN}
+            base_url=emulator_url, headers=MANAGEMENT_HEADERS
         ) as client:
-            response = await client.post(
-                "/__test__/messages", json={"user_id": 2001, "photo": True}
+            await add_user(client)
+            file_id = await upload_fixture(client)
+            await send_events(
+                client, {"type": "message_created", "user_id": 2001, "file_id": file_id}
             )
-            response.raise_for_status()
             await adapter.poll_once(timeout=0)
             assert count(db_engine, Submission) == 1
-            response = await client.post(
-                "/__test__/messages", json={"user_id": 2001, "text": "/agree v1"}
+            await send_events(
+                client,
+                {"type": "message_created", "user_id": 2001, "text": "/agree v1"},
             )
-            response.raise_for_status()
             await adapter.poll_once(timeout=0)
             await adapter.poll_once(timeout=0)
             with Session(db_engine) as session:
