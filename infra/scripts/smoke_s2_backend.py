@@ -15,6 +15,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from textwrap import dedent
 from uuid import UUID, uuid5
 
 import pika
@@ -539,9 +540,109 @@ class S2BackendSmoke(ComposeSmoke):
         )
 
         if self.media_worker:
+            self.check_restart_before_ack()
             self.check_media_rejections(file["file_id"])
             if self.browser:
                 self.browser_rejection()
+
+    def queue_counts(self):
+        rows = self.run(
+            "exec",
+            "-T",
+            "rabbitmq",
+            "rabbitmqctl",
+            "-q",
+            "list_queues",
+            "-p",
+            "pipeline",
+            "name",
+            "messages_ready",
+            "messages_unacknowledged",
+            timeout=15,
+        )
+        return {
+            fields[0]: (int(fields[1]), int(fields[2]))
+            for row in rows.splitlines()
+            if len(fields := row.split()) == 3
+            and fields[1].isdigit()
+            and fields[2].isdigit()
+        }
+
+    def check_restart_before_ack(self):
+        self.run("stop", "media-worker")
+        require(
+            self.sql(
+                "WITH replay AS (UPDATE media_outbox SET published_at=NULL RETURNING id) "
+                "SELECT count(*) FROM replay"
+            )
+            == 1,
+            "Expected one media task to replay",
+        )
+        self.until(
+            lambda: self.queue_counts().get("media.tasks.1") == (1, 0),
+            "replayed task on media queue",
+        )
+        code = dedent("""
+            import os
+            import sys
+            sys.path.insert(0, "/app/apps/media-worker")
+            import worker
+
+            publish = worker.publish
+
+            def stop_after_confirm(channel, exchange, key, body, message_id=None):
+                publish(channel, exchange, key, body, message_id)
+                if key == "media.completed":
+                    print("Confirmed result before stopping worker", flush=True)
+                    os._exit(73)
+
+            worker.publish = stop_after_confirm
+            worker.main()
+        """)
+        output = self.run(
+            "run",
+            "--rm",
+            "--no-deps",
+            "-T",
+            "media-worker",
+            "python",
+            "-c",
+            code,
+            check=False,
+            timeout=60,
+        )
+        require(
+            "Confirmed result before stopping worker" in output,
+            "Worker did not reach confirm",
+        )
+        self.until(
+            lambda: self.queue_counts().get("media.tasks.1") == (1, 0),
+            "RabbitMQ returned delivery after worker stopped before ACK",
+        )
+        self.run("up", "--no-build", "-d", "--no-deps", "media-worker")
+
+        def settled():
+            counts = self.queue_counts()
+            return all(
+                counts.get(queue) == (0, 0)
+                for queue in ("media.tasks.1", "backend.results.1")
+            )
+
+        self.until(settled, "redelivered media task and duplicate result consumed")
+        require(
+            self.sql(
+                "SELECT count(*) FROM processed_events WHERE consumer='media-results'"
+            )
+            == 1
+            and self.sql(
+                "SELECT count(*) FROM audit_events WHERE reason_code='MEDIA_COMPLETED'"
+            )
+            == 1,
+            "Media restart reapplied the result",
+        )
+        self.passed(
+            "Real media-worker: RabbitMQ redelivery after confirm and before ACK"
+        )
 
     def check_media_rejections(self, valid_file_id):
         self.send(file_id=valid_file_id)
