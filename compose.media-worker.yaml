@@ -1,0 +1,27 @@
+services:
+  media-worker:
+    profiles: [media]
+    image: vision-shield-media-worker:local
+    build:
+      context: .
+      target: media-worker
+    networks: [processing]
+    depends_on:
+      storage-init: {condition: service_completed_successfully}
+      rabbitmq-init: {condition: service_completed_successfully}
+    environment:
+      MEDIA_STORAGE_PASSWORD: ${MINIO_MEDIA_PASSWORD:?Set MINIO_MEDIA_PASSWORD}
+      MEDIA_BROKER_PASSWORD: ${RABBITMQ_PIPELINE_MEDIA_PASSWORD:?Set RABBITMQ_PIPELINE_MEDIA_PASSWORD}
+    user: "10001:10001"
+    init: true
+    read_only: true
+    tmpfs: ["/tmp:size=32m,mode=1777,noexec,nosuid"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: 1
+    mem_limit: 768m
+    memswap_limit: 768m
+    pids_limit: 128
+    restart: on-failure
+    stop_signal: SIGINT
+    stop_grace_period: 35s

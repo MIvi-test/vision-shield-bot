@@ -504,7 +504,9 @@ class ComposeSmoke:
             )
             return json.load(response) if response.code != 204 else {}
 
-    def browser_acceptance(self, script: str = "sprint_one.cjs") -> None:
+    def browser_acceptance(
+        self, script: str = "sprint_one.cjs", *script_args: str
+    ) -> None:
         environment = self.environment | {
             "PANEL_URL": self.panel_url,
             "PANEL_PASSWORD": self.credentials["PANEL_PASSWORD"],
@@ -529,9 +531,10 @@ class ComposeSmoke:
             "mcr.microsoft.com/playwright:v1.58.2-noble@sha256:6446946a1d9fd62d9ae501312a2d76a43ee688542b21622056a372959b65d63d",
             "sh",
             "-c",
-            'cp -r /test /tmp/browser && cd /tmp/browser && npm ci --no-audit --no-fund && node "$1"',
+            'cp -r /test /tmp/browser && cd /tmp/browser && npm ci --no-audit --no-fund && node "$@"',
             "browser",
             script,
+            *script_args,
         ]
         result = subprocess.run(
             command, env=environment, capture_output=True, text=True, timeout=300

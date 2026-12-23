@@ -20,6 +20,8 @@ const { chromium } = require('playwright')
     const stale = await context.newPage()
     stale.on('pageerror', error => errors.push(error.message))
     await stale.goto(process.env.PANEL_URL)
+    await stale.getByRole('table').waitFor()
+    await stale.getByRole('combobox').selectOption('review_required')
     for (const page of [first, stale]) {
       await page.locator('tbody').getByRole('button').click()
       const photo = page.getByRole('img', { name: 'Очищенное фото заявки' })
@@ -30,6 +32,16 @@ const { chromium } = require('playwright')
       assert.equal(await reject.isDisabled(), true)
       await page.getByLabel('Внутренний комментарий').fill('Синтетическое примечание')
       assert.equal(await reject.isEnabled(), true)
+    }
+    if (process.argv.includes('--reject')) {
+      await first.getByRole('button', { name: 'Отклонить', exact: true }).click()
+      await first.getByText('Решение сохранено.', { exact: true }).waitFor()
+      const card = first.getByRole('region', { name: 'Карточка заявки' })
+      await card.getByText('Отклонено', { exact: true }).waitFor()
+      assert.equal(await card.getByRole('button', { name: 'Одобрить', exact: true }).count(), 0)
+      assert.deepEqual(errors, [])
+      console.log('PASS: Caddy, real JPEG preview and manual rejection')
+      return
     }
     await first.getByRole('button', { name: 'Одобрить', exact: true }).click()
     await first.getByText('Решение сохранено.', { exact: true }).waitFor()
