@@ -75,8 +75,11 @@ def create_mock_bot() -> Bot:
         or address.fragment
     ):
         raise ValueError("Укажите локальный HTTP-адрес эмулятора без пути")
+    token = os.getenv("MAX_EMULATOR_TOKEN")
+    if not token:
+        raise ValueError("Задайте MAX_EMULATOR_TOKEN")
     bot = Bot(
-        token=os.getenv("MAX_EMULATOR_TOKEN", "local-emulator-token"),
+        token=token,
         auto_requests=False,
         after_upload_attempts=1,
         after_upload_retry_delay=0,

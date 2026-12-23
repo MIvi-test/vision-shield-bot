@@ -18,11 +18,7 @@ def password_hash(password: str, salt: str | None = None) -> str:
 def verify_password(password: str, encoded: str) -> bool:
     try:
         algorithm, salt, digest = encoded.split("$")
-        if (
-            algorithm not in {"scrypt16384p5", "scrypt16384"}
-            or len(salt) != 32
-            or len(digest) != 128
-        ):
+        if algorithm != "scrypt16384p5" or len(salt) != 32 or len(digest) != 128:
             return False
         if not 1 <= len(password) <= 256:
             return False
@@ -31,7 +27,7 @@ def verify_password(password: str, encoded: str) -> bool:
             salt=bytes.fromhex(salt),
             n=16384,
             r=8,
-            p=5 if algorithm == "scrypt16384p5" else 1,
+            p=5,
         ).hex()
         return hmac.compare_digest(actual, digest)
     except ValueError, TypeError:

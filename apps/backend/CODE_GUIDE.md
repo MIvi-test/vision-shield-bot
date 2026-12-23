@@ -106,7 +106,7 @@ SQLAlchemy об ошибках.
 ### `polling.py`
 
 - `create_mock_bot()` — создаёт клиент библиотеки `maxapi`. Проверяет
-  `MAX_MODE`, адрес эмулятора и использует `MAX_EMULATOR_TOKEN`. Разрешает
+  `MAX_MODE`, адрес эмулятора и требует `MAX_EMULATOR_TOKEN`. Разрешает
   только локальные HTTP-адреса и имя `max-emulator`.
 - `create_bot()` — выбирает mock или реальный polling; для последнего требует
   `MAX_BOT_TOKEN` и закрепляет HTTPS-адрес MAX. Сетевые повторы SDK отключены.
@@ -585,7 +585,7 @@ S1-06 принята и влита в develop. Дополнительно реа
   явно отклоняются без бесконечного requeue; содержимое не логируется.
 - `run_delivery.py` — точка запуска этих двух процессов.
 - `DurablePollingBot(..., broker_delivery=True)` только принимает и сохраняет
-  события; direct оставлен для учебного запуска и совместимости.
+  события. Режим direct отправляет ответы при автономном запуске без RabbitMQ.
 
 Compose включает broker-режим. Не запускайте direct-получатель параллельно
 с notifier для одного источника. Sending/unknown требуют ручной сверки,
@@ -599,8 +599,9 @@ MAX rate limiting: настройки общего лимитера описан
   active. `PanelSession` — SHA-256 случайного cookie-токена, CSRF-токен,
   фиксированные даты и отзыв. `LoginThrottle` — общие для процессов счётчики
   неудачного входа по IP и имени; миграция `0004_panel.py` создаёт таблицы.
-- `passwords.password_hash()` создаёт соль и scrypt-хеш, `verify_password()`
-  проверяет его с compare_digest, `token_hash()` хеширует случайный токен.
+- `passwords.password_hash()` создаёт соль и хеш `scrypt16384p5`.
+  `verify_password()` сверяет хеш через compare_digest, `token_hash()`
+  хеширует случайный токен.
 - `create_account.main()` запрашивает пароль дважды без эха и создаёт аккаунт
   с явно указанной ролью. Публичной регистрации и стандартного пароля нет.
 - `panel.origin()` нормализует scheme/host/port. `router()` регистрирует API.
