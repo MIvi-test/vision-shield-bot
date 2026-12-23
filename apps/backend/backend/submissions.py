@@ -132,7 +132,7 @@ def process_message(session: Session, event: InboxEvent, campaign_id: UUID) -> s
         return (
             f"Правила кампании {campaign.slug}, версия {rules.version}:\n{rules.text}\n\n"
             f"Если согласны, отправьте /agree {rules.version}. "
-            "Скачивание и публикация фото в этом этапе не выполняются."
+            "После согласия заявка сможет перейти к обработке."
         )
 
     if event.has_photo:
@@ -152,7 +152,7 @@ def process_message(session: Session, event: InboxEvent, campaign_id: UUID) -> s
         record_audit(session, submission, event.id, None, user.id, "PHOTO_RECEIVED")
         if consent is None:
             return f"Заявка {submission.id} ожидает согласия.\n\n" + prompt()
-        return f"Заявка {submission.id} принята: validating. Файл пока не скачивается."
+        return f"Заявка {submission.id} принята и ожидает проверки."
 
     command = event.message_text.strip()
     if command == "/start":
