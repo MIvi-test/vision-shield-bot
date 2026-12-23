@@ -1,0 +1,23 @@
+version: 1
+id: EMU-02
+description: Повтор фото продвигает marker и сохраняет исходное событие
+target: emulator
+timeout_ms: 10000
+setup:
+  user_id: 2001
+  channel_id: -5001
+  fixtures: [seedling.png]
+steps:
+  - parallel:
+      - action: send_text
+        params: {text: /start}
+      - action: send_photo
+        params: {fixture: seedling.png, ref: first}
+    timeout_ms: 3000
+  - action: replay_event
+    params: {ref: first}
+  - wait_for: {observation: events.first.deliveries, op: eq, value: 2}
+    timeout_ms: 1000
+assertions:
+  - {observation: state.events, op: eq, value: 2}
+  - {observation: state.marker, op: eq, value: 3}
