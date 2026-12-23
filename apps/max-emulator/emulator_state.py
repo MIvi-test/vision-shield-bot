@@ -414,7 +414,7 @@ class State:
         return {"callback_id": callback_id, "answered": callback_id in self.answers}
 
     async def poll(
-        self, marker: int | None, limit: int, timeout: int, types: set[str]
+        self, marker: int | None, limit: int, poll_seconds: int, types: set[str]
     ) -> dict:
         async with self.changed:
-            return await self.events.poll(marker, limit, timeout, types)
+            return await self.events.poll(marker, limit, poll_seconds, types)

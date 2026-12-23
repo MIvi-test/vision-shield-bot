@@ -242,7 +242,7 @@ def routing_permissions(dispatcher, worker, admin):
     ):
         with worker() as channel:
             channel.confirm_delivery()
-            expect_denied(lambda: action(channel))
+            expect_denied(lambda action=action: action(channel))
     with worker() as source, admin() as reader:
         source.confirm_delivery()
         publish(source, "vision.dead", "media.dead", b"synthetic DLQ diagnostic")
