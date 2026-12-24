@@ -1,6 +1,5 @@
 """Exercise S2 Backend processes in Compose with an explicit golden media boundary."""
 
-import argparse
 import hashlib
 import http.cookiejar
 import json
@@ -31,25 +30,15 @@ PROCESSES = (
     "media-results",
     "decision-notifier",
     "publisher",
+    "quarantine-gc",
 )
 
 
 class S2BackendSmoke(ComposeSmoke):
-    def __init__(self, work: Path, artifacts: Path, emulator: Path):
-        self.emulator_context = emulator
-        require(
-            (emulator / "apps/max-emulator/emulator_fixtures.py").is_file(),
-            "S2 emulator checkout required (PR #37), not emulator v0",
-        )
+    def __init__(self, work: Path, artifacts: Path):
         super().__init__(work, artifacts)
-        self.credentials.update(
-            MAX_EMULATOR_MANAGEMENT_TOKEN=secrets.token_hex(24),
-            PANEL_PASSWORD=secrets.token_urlsafe(24),
-        )
+        self.credentials["PANEL_PASSWORD"] = secrets.token_urlsafe(24)
         self.write_environment()
-        overlay = ROOT / "compose.s2-emulator.yaml"
-        for key in re.findall(r"\$\{(\w+)", overlay.read_text()):
-            self.environment.pop(key, None)
         override = work / "override.yaml"
         rows = ["services:"]
         for service in (*PROCESSES, "migrate", "max-emulator", "minio", "storage-init"):
@@ -65,24 +54,6 @@ class S2BackendSmoke(ComposeSmoke):
                 ]
         rows += ["  rabbitmq:", '    ports: !override ["127.0.0.1::5672"]']
         override.write_text("\n".join(rows) + "\n")
-        self.command = [
-            "docker",
-            "compose",
-            "--project-directory",
-            str(ROOT),
-            "--env-file",
-            str(self.env_file),
-            "-f",
-            str(ROOT / "compose.yaml"),
-            "-f",
-            str(overlay),
-            "-f",
-            str(override),
-            "-p",
-            self.project,
-            "--profile",
-            "s2-emulator",
-        ]
         self.panel_http = urllib.request.build_opener(
             urllib.request.ProxyHandler({}),
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
@@ -98,13 +69,6 @@ class S2BackendSmoke(ComposeSmoke):
         )
         return re.sub(r"/uploadImage\?[^\s\"']+", "/uploadImage?[REDACTED]", value)
 
-    def write_environment(self, campaign: str = "") -> None:
-        super().write_environment(campaign)
-        with self.env_file.open("a") as stream:
-            stream.write(
-                f"S2_EMULATOR_CONTEXT={self.emulator_context}\nBACKEND_PUBLICATION_CHAT_ID=-2001\n"
-            )
-
     def control(self, path: str, body=None):
         headers = {
             "X-Emulator-Token": self.credentials["MAX_EMULATOR_MANAGEMENT_TOKEN"]
@@ -115,7 +79,7 @@ class S2BackendSmoke(ComposeSmoke):
         else:
             data = json.dumps(body).encode() if body is not None else None
             headers["Content-Type"] = "application/json"
-        request = urllib.request.Request(
+        request = urllib.request.Request(  # noqa: S310 - url() enforces loopback HTTP
             self.emulator_url + "/__test__" + path, data=data, headers=headers
         )
         with self.http.open(request, timeout=10) as response:
@@ -125,7 +89,7 @@ class S2BackendSmoke(ComposeSmoke):
         headers = {"Origin": "http://localhost", "Content-Type": "application/json"}
         if csrf:
             headers["X-CSRF-Token"] = csrf
-        request = urllib.request.Request(
+        request = urllib.request.Request(  # noqa: S310 - url() enforces loopback HTTP
             self.panel_url + "/api" + path,
             data=json.dumps(body).encode() if body is not None else None,
             headers=headers,
@@ -292,6 +256,7 @@ class S2BackendSmoke(ComposeSmoke):
         self.run(
             "up", "--no-build", "-d", "--wait", "--wait-timeout", "180", timeout=240
         )
+        self.run("run", "--rm", "-T", "--no-deps", "quarantine-gc", "--mode", "dry-run")
         self.emulator_url = self.url("max-emulator", "8080")
         self.panel_url = self.url("backend", "8000")
         campaign = self.run(
@@ -466,15 +431,12 @@ class S2BackendSmoke(ComposeSmoke):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--emulator-context", type=Path, required=True)
-    args = parser.parse_args()
     sys.path.insert(0, str(ROOT / "apps/backend"))
     signal.signal(signal.SIGTERM, interrupted)
     work_root = ROOT / "tmp/s2-backend-smoke"
     work_root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="work-", dir=work_root) as work:
-        smoke = S2BackendSmoke(Path(work), work_root, args.emulator_context.resolve())
+        smoke = S2BackendSmoke(Path(work), work_root)
         error = ""
         try:
             smoke.execute()
@@ -501,8 +463,10 @@ def main():
                 f"{smoke.project}-{component}:smoke"
                 for component in ("backend", "max-emulator", "minio", "storage-init")
             ]
-            subprocess.run(
-                ["docker", "image", "rm", *images], check=False, capture_output=True
+            subprocess.run(  # noqa: S603 - only generated test image names
+                [smoke.command[0], "image", "rm", *images],
+                check=False,
+                capture_output=True,
             )
             (smoke.artifacts / "result.json").write_text(
                 json.dumps(

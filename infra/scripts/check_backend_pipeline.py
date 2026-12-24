@@ -4,6 +4,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,15 +14,16 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def main():
+    docker = shutil.which("docker")
+    if docker is None:
+        raise RuntimeError("Docker CLI not found")
     project = "backend-pipeline-" + secrets.token_hex(6)
     env = {
         k: v
         for k, v in os.environ.items()
         if not k.startswith(("COMPOSE_", "BACKEND_TEST_"))
     }
-    contents = (ROOT / "compose.yaml").read_text() + (
-        ROOT / "compose.gc.yaml"
-    ).read_text()
+    contents = (ROOT / "compose.yaml").read_text()
     for key in re.findall(r"\$\{(\w+):-", contents):
         env.pop(key, None)
     sensitive = re.findall(r"\$\{(\w+):\?", contents)
@@ -46,7 +48,7 @@ def main():
         overlay_path = Path(directory) / "ports.json"
         overlay_path.write_text(json.dumps(overlay))
         command = [
-            "docker",
+            docker,
             "compose",
             "--env-file",
             "/dev/null",
@@ -55,13 +57,11 @@ def main():
             "-f",
             str(ROOT / "compose.yaml"),
             "-f",
-            str(ROOT / "compose.gc.yaml"),
-            "-f",
             str(overlay_path),
         ]
 
         def run(*args, capture=False, timeout=600):
-            result = subprocess.run(
+            result = subprocess.run(  # noqa: S603 - fixed Compose arguments, no shell
                 command + list(args),
                 cwd=ROOT,
                 env=env,
@@ -150,9 +150,9 @@ def main():
         finally:
             run("down", "-v", "--remove-orphans", timeout=120)
             # Built images belong only to this run, not to the user's stack.
-            subprocess.run(
+            subprocess.run(  # noqa: S603 - only generated test image names
                 [
-                    "docker",
+                    docker,
                     "image",
                     "rm",
                     f"{project}-backend:test",

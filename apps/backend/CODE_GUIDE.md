@@ -238,6 +238,8 @@ SHA-256 файла из sanitized, ограничивает и проверяе�
 
 ### `backend/fetcher.py` — получение вложений S2-03
 
+`_check_download_status()` переводит HTTP-статус после обработки редиректов в ошибку загрузки.
+
 `consented_message_source()` находит исходное сообщение только для заявки в
 `validating` с согласием и заданными источником/ботом. `resolve_message_attachment()`
 проверяет эти условия до `get_message`, затем сверяет ID сообщения, отправителя
@@ -281,7 +283,7 @@ DNS только для mock, а для реального MAX — `PublicResolv
 `quarantine_client()` использует ограниченные credentials `pipeline-fetch`.
 Процесс `run_quarantine.py` выбирает сетевой доступ по `MAX_MODE` и обходит
 заявки страницами. Для реального polling нужен явный список разрешённых хостов;
-для актуального S2-01 есть дополнение `compose.s2-backend.yaml`.
+для реального MAX есть дополнение `compose.s2-backend.yaml`.
 В mock разрешён только origin эмулятора; описание проверки —
 [Backend и S2-эмулятор](../../docs/results/s2-backend-emulator.md).
 При сбое между записью и регистрацией или при дубле возможен осиротевший объект.
@@ -296,7 +298,8 @@ DNS только для mock, а для реального MAX — `PublicResolv
 500 объектов. `candidate()` проверяет формат ключа и возраст от 48 часов.
 `unreferenced()` исключает неизвестные и активные заявки, ссылки из
 `media_assets` и `media_outbox`, совпадающие или активные операции.
-`sweep()` берёт блокировки Fetcher группами до 25 заявок, повторяет запрос
+`sweep()` берёт блокировки Fetcher группами до 25 заявок, включая последнюю
+неполную группу (`strict=False`). Для каждой группы повторяет запрос
 и через `unchanged()` сверяет время изменения и ETag. В режиме `apply`
 удаление запрашивается с `IfMatch`. Лимит в 500 действует на весь проход.
 
@@ -638,6 +641,8 @@ MAX rate limiting: настройки общего лимитера описан
 - `create_account.main()` запрашивает пароль дважды без эха и создаёт аккаунт
   с явно указанной ролью. Публичной регистрации и стандартного пароля нет.
 - `panel.origin()` нормализует scheme/host/port. `router()` регистрирует API.
+  Для фабрики и вложенной `login()` действуют точечные исключения Ruff C901.
+  Оценка фабрики включает обработчики, а `login()` набирает 16 при пороге 15.
   Вложенная `login()` проверяет Origin/Referer, JSON и общий лимит входов,
   создаёт 8-часовую сессию; повторный вход отзывает текущую cookie-сессию.
 - `current()` проверяет cookie, срок, отзыв и активность аккаунта при каждом
@@ -752,8 +757,11 @@ MinIO и RabbitMQ, настоящими ролями и golden media result. Ф�
 [Протокол и ограничения](../../docs/results/s2-backend-pipeline.md).
 
 
-`compose.s2-emulator.yaml` запускает отдельные процессы Fetcher, media dispatcher,
-consumer результатов, Publisher и notifier решений с mock MAX. Скрипт
+`make up` через `compose.yaml` запускает Fetcher, media dispatcher,
+consumer результатов, Publisher и notifier решений с mock MAX.
+`infra/scripts/local_stack.py` передаёт один `MAX_SOURCE_ID` всем процессам
+MAX, задаёт канал по конфигурации Publisher и запускает GC после подготовки
+ролей. По умолчанию GC только подсчитывает кандидатов. Скрипт
 `infra/scripts/smoke_s2_backend.py` проверяет взаимодействие контейнеров через
 SDK, RabbitMQ, MinIO и HTTP API. Описание границы media и запуска приведено
 в [отчёте](../../docs/results/s2-backend-compose.md).

@@ -245,7 +245,8 @@ class FixtureCatalog:
                 self.get(profile.redirect).url(origin), status_code=302
             )
         if profile.redirect == "witness":
-            assert self.witness_origin is not None
+            if self.witness_origin is None:
+                raise MaxError(422, "file.profile", "Witness origin is not configured")
             return RedirectResponse(f"{self.witness_origin}/witness", status_code=302)
         headers = {
             "Content-Disposition": "attachment",

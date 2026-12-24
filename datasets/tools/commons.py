@@ -231,7 +231,7 @@ def fetch_file(
     if urllib.parse.urlsplit(url).hostname != FILE_HOST:
         raise ValueError(f"refusing to download from {url}")
     temporary = destination.with_name(destination.name + ".part")
-    sha1, sha256, received = hashlib.sha1(), hashlib.sha256(), 0
+    sha1, sha256, received = hashlib.sha1(usedforsecurity=False), hashlib.sha256(), 0
     try:
         with opener(url) as response, temporary.open("wb") as out:
             while chunk := response.read(CHUNK_BYTES):

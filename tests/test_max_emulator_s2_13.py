@@ -360,11 +360,9 @@ async def test_clock_drives_retention_and_poll_cancellation():
         assert state.summary()["marker"] == 1
         now = 101.5
         assert state.summary()["oldest_marker"] == 1
-    waiting = asyncio.create_task(state.poll(1, 100, 30, set()))
+    waiting = asyncio.create_task(state.poll(1, 100, 30, set()), eager_start=True)
     try:
-        async with asyncio.timeout(1):
-            while not state.events.active_polls:
-                await asyncio.sleep(0)
+        assert state.events.active_polls
         async with state.changed:
             state.events.clear_deliveries()
         assert not waiting.done()
@@ -392,9 +390,10 @@ async def test_long_poll_excludes_deliveries_after_deadline_on_late_wakeup(
             ]
         )
     async with asyncio.timeout(2):
-        waiting = asyncio.create_task(state.poll(0, 100, 1, {"message_callback"}))
-        while not state.events.active_polls:
-            await asyncio.sleep(0)
+        waiting = asyncio.create_task(
+            state.poll(0, 100, 1, {"message_callback"}), eager_start=True
+        )
+        assert state.events.active_polls
         async with state.changed:
             now = 101.15
             if already_published:
