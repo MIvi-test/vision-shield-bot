@@ -94,6 +94,10 @@ def test_failure_collects_logs_cleans_only_own_project_and_returns_failure(
 
     def command(args, **kwargs):
         calls.append(args)
+        if args[:2] == ["docker", "events"]:
+            if diagnostics_timeout:
+                raise subprocess.TimeoutExpired(args, 10)
+            return subprocess.CompletedProcess(args, 0, "dispatcher die 137", "")
         if diagnostics_timeout and "logs" in args:
             raise subprocess.TimeoutExpired(args, 30)
         output = "\n".join(credentials) if "logs" in args else "[]"
@@ -110,7 +114,14 @@ def test_failure_collects_logs_cleans_only_own_project_and_returns_failure(
     result = json.loads((directory / "result.json").read_text())
     assert result["error"] == "SmokeError: [REDACTED]"
     assert (directory / "services.log").exists()
+    exits = (directory / "exits.log").read_text().strip()
+    assert exits == ("TimeoutExpired" if diagnostics_timeout else "dispatcher die 137")
     for call in calls:
+        if call[:2] == ["docker", "events"]:
+            assert f"label=com.docker.compose.project={result['project']}" in call
+            assert "event=oom" in call and "event=die" in call
+            assert "--until" in call
+            continue
         assert call[call.index("-p") + 1] == result["project"]
         assert not Path(call[call.index("--env-file") + 1]).exists()
     assert "down" in calls[-1] and "--volumes" in calls[-1]
