@@ -267,8 +267,8 @@ services:
 
   dispatcher:
     <<: *backend
-    mem_limit: 96m
-    memswap_limit: 96m
+    mem_limit: 128m
+    memswap_limit: 128m
     command: [python, apps/backend/run_delivery.py, dispatcher]
     restart: on-failure
     environment: &delivery-environment
