@@ -64,6 +64,9 @@ extend-immutable-calls = ["fastapi.Depends"]
 "infra/rabbitmq/bootstrap.py" = ["S310"]
 "datasets/tools/commons.py" = ["S310"]
 
+[tool.ruff.per-file-target-version]
+"infra/security/skills/*.py" = "py312"
+
 [tool.ty.src]
 exclude = ["apps/cv-worker/research"]
 

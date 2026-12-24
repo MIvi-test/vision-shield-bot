@@ -1,0 +1,125 @@
+{
+  "schema": 1,
+  "skills": [
+    {
+      "name": "code-simplifier",
+      "repository": "https://github.com/codebeat/agent-skills-codex",
+      "upstream_path": "skills/code-simplifier",
+      "upstream_commit": "4e19a03bb93d845ec806977b17ffa820cba89aeb",
+      "license": "MIT",
+      "author": "yz5e",
+      "upstream_license_sha256": "48344af74603ad91a9df8af02d4fb4d37b376c2b0bdfbac563a80850745a7c71",
+      "original_sha256": {
+        "SKILL.md": "5baf9036238671a4a9533595033eaedff72e0a04da6b0c4f7686fbd24f199620",
+        "agents/openai.yaml": "8ec91181f0fb7db28254b33fbc5ca5f8e9b91996f181a7dfa1931ae6f0f9a9a1"
+      },
+      "adapted_sha256": {
+        "LICENSE.md": "48344af74603ad91a9df8af02d4fb4d37b376c2b0bdfbac563a80850745a7c71",
+        "SKILL.md": "1d02995b341dcc8edde4abd57f88e72428d508ff287e031637dd881b87012886"
+      },
+      "local_changes": [
+        "Use evidence to expand refactoring scope across modules.",
+        "Replace delegation, model selection, and UI metadata with repository workflow.",
+        "Preserve transactions, concurrency guarantees, RabbitMQ semantics and outbox.",
+        "Include the unmodified upstream MIT license as LICENSE.md."
+      ],
+      "scanner_version": "2.13.8",
+      "installation": "repository"
+    },
+    {
+      "name": "find-project-skills",
+      "repository": "https://github.com/vercel-labs/skills",
+      "upstream_path": "skills/find-skills",
+      "upstream_commit": "d6a9216cb6f70efaec9906aa923dd4a3d4b1f5a3",
+      "license": "MIT",
+      "author": "Vercel, Inc.",
+      "upstream_license_sha256": "661142e53c313d2bb5e1b055f5c0a39001450ff1b5e27b89dc4bc7de9a6352ca",
+      "original_sha256": {
+        "SKILL.md": "c00eeea0e13e74fe4a9d84ba0a8542205a1b736d65f13134fe1a6647eb14976f"
+      },
+      "adapted_sha256": {
+        "LICENSE.md": "661142e53c313d2bb5e1b055f5c0a39001450ff1b5e27b89dc4bc7de9a6352ca",
+        "SKILL.md": "52e27e60372a394501dcb6f5ba9cce44dc7564b368e0275f90a6a1037c5506c6"
+      },
+      "local_changes": [
+        "Use the distinct project name find-project-skills to avoid a collision with the user-level find-skills.",
+        "Use read-only discovery tools and assess provenance, bundled files, and required access.",
+        "Replace package-manager examples and unattended global installation with the repository quarantine and review procedure.",
+        "Include the upstream MIT notice as LICENSE.md."
+      ],
+      "scanner_version": "2.13.8",
+      "installation": "repository"
+    },
+    {
+      "name": "python-anti-patterns",
+      "repository": "https://github.com/wshobson/agents",
+      "upstream_path": "plugins/python-development/skills/python-anti-patterns",
+      "upstream_commit": "31c8c6b062bfdd68486c5af0792d050ea0157213",
+      "license": "MIT",
+      "author": "Seth Hobson",
+      "upstream_license_sha256": "f89abb55d9f073f38f1703e4518f0613c788c6174be7f13b8dfe48a1c076c746",
+      "original_sha256": {
+        "SKILL.md": "5d8074ae2408afca827b384e26d151630901a6e6f876dad6acad299e497e8be3"
+      },
+      "adapted_sha256": {
+        "LICENSE.md": "8ceaab71b527eb5db43810b74afc618ee36556197d2d51c45fd00aac483988c1",
+        "SKILL.md": "8ad7a14016ebd741091d790613dfffb708c399728a4f707e5844cae93c0c3348"
+      },
+      "local_changes": [
+        "Replace generic examples with checklist for shared state, boundary effects and technical debt.",
+        "Review RabbitMQ acknowledgment and retry ownership against repository contracts.",
+        "Include the MIT license and original attribution in LICENSE.md with trailing whitespace normalized."
+      ],
+      "scanner_version": "2.13.8",
+      "installation": "repository"
+    },
+    {
+      "name": "python-code-style",
+      "repository": "https://github.com/wshobson/agents",
+      "upstream_path": "plugins/python-development/skills/python-code-style",
+      "upstream_commit": "31c8c6b062bfdd68486c5af0792d050ea0157213",
+      "license": "MIT",
+      "author": "Seth Hobson",
+      "upstream_license_sha256": "f89abb55d9f073f38f1703e4518f0613c788c6174be7f13b8dfe48a1c076c746",
+      "original_sha256": {
+        "SKILL.md": "82699eefa7996bf06bbf85219f547eae0140a181ee3699444e2cbd665b7caba7"
+      },
+      "adapted_sha256": {
+        "LICENSE.md": "8ceaab71b527eb5db43810b74afc618ee36556197d2d51c45fd00aac483988c1",
+        "SKILL.md": "2ce037848a225b581ecce644c757d4a0d6a84cacdcc07114bcd40d9953393c0a"
+      },
+      "local_changes": [
+        "Use Python 3.14 and locked Ruff, uv and ty instead of generic tool installation or config.",
+        "Prefer purpose-driven docstrings and preserve runtime annotation consumers.",
+        "Include the MIT license and original attribution in LICENSE.md with trailing whitespace normalized."
+      ],
+      "scanner_version": "2.13.8",
+      "installation": "repository"
+    },
+    {
+      "name": "python-type-safety",
+      "repository": "https://github.com/wshobson/agents",
+      "upstream_path": "plugins/python-development/skills/python-type-safety",
+      "upstream_commit": "31c8c6b062bfdd68486c5af0792d050ea0157213",
+      "license": "MIT",
+      "author": "Seth Hobson",
+      "upstream_license_sha256": "f89abb55d9f073f38f1703e4518f0613c788c6174be7f13b8dfe48a1c076c746",
+      "original_sha256": {
+        "SKILL.md": "7798dd109350b73c80bb4642f6e5a0ebaa2ae392484a213d4b44b35e9b4dad66",
+        "references/details.md": "c31ae289ec8de07220ddac57434fb0b764216af8a435dcc078c446d82e6862b5"
+      },
+      "adapted_sha256": {
+        "LICENSE.md": "8ceaab71b527eb5db43810b74afc618ee36556197d2d51c45fd00aac483988c1",
+        "SKILL.md": "e8db7aeb6cb525dedd5ec726cd585c3ea0b717f90fcbc84b41b34777d8f54e18"
+      },
+      "local_changes": [
+        "Replace mypy and legacy generic examples with Python 3.14 and ty guidance.",
+        "Fold useful guidance from references/details.md into SKILL.md.",
+        "Validate untrusted boundary data and preserve runtime annotation consumers.",
+        "Include the MIT license and original attribution in LICENSE.md with trailing whitespace normalized."
+      ],
+      "scanner_version": "2.13.8",
+      "installation": "repository"
+    }
+  ]
+}

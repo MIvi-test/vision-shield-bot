@@ -1,0 +1,16 @@
+name: Skill Security PR trigger
+
+on:
+  pull_request:
+    branches: [develop, main]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+
+permissions: {}
+
+jobs:
+  request-audit:
+    name: Request skill security audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo 'The default-branch workflow determines audit scope.'
