@@ -30,18 +30,8 @@ export BACKEND_TEST_DATABASE_URL
 uv run pytest -q tests/test_backend_max_endpoints.py tests/test_backend_s2_emulator.py
 ```
 
-Пока #37 не объединён, второй модуль автоматически пропускается в обычном
-checkout с эмулятором v0. Для проверки до слияния укажите отдельный checkout
-S2-эмулятора в `pythonpath` pytest; не заменяйте файлы рабочего дерева:
-
-```bash
-uv run pytest -q \
-  -o "pythonpath=$S2_EMULATOR_CHECKOUT/apps/max-emulator apps/backend datasets/tools infra/scripts" \
-  tests/test_backend_s2_emulator.py
-```
-
-В выбранном Python-окружении должны быть locked-зависимости PR #37, в том числе
-`python-multipart`. HTTP-сервисы теста слушают случайные loopback-порты и
+В S2-19 эмулятор и Backend находятся в одном checkout, обе группы
+зависимостей включены в `uv.lock`. HTTP-сервисы теста слушают случайные loopback-порты и
 завершаются автоматически; БД использует отдельную временную схему на тест.
 Токены генерируются на время теста и передаются через environment.
 
@@ -81,7 +71,7 @@ S2-эмулятора. `BACKEND_PUBLICATION_CHAT_ID` должен указыва
 Точки входа остаются `run_quarantine.py`, `run_publisher.py` и
 `run_decision_notifier.py`; последние две требуют общего enforced Redis-лимита.
 Для запуска контейнеров в mock используйте
-[`compose.s2-emulator.yaml` и автоматический прогон](s2-backend-compose.md).
+[`make up` и автоматический прогон](s2-backend-compose.md).
 
 ## Повторное ревью S2-11
 

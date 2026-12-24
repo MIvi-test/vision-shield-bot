@@ -55,6 +55,8 @@ class ComposeSmoke:
                 f"  {service}:\n    image: {backend_image}\n"
                 for service in ("bot", "migrate", "dispatcher", "notifier")
             )
+            + f"  minio:\n    image: {self.project}-minio:smoke\n"
+            + f"  storage-init:\n    image: {self.project}-storage-client:smoke\n"
             + "  max-emulator:\n"
             + f"    image: {self.project}-emulator:smoke\n"
             + '    ports: !override ["127.0.0.1::8080"]\n'
@@ -282,10 +284,23 @@ class ComposeSmoke:
         print(f"Project: {self.project}\nArtifacts: {self.artifacts}", flush=True)
         self.run("config", "--quiet")
         print("Building application images", flush=True)
-        self.run("build", timeout=600)
+        # S1 stops at validating. Only the S2 smoke consumes media tasks.
+        services = ["backend", "bot", "dispatcher", "notifier"]
+        images = ["backend", "max-emulator", "minio", "storage-init"]
+        if self.panel:
+            services.append("moderator-ui")
+            images.append("moderator-ui")
+        self.run("build", *images, timeout=600)
         print("Starting on empty volumes", flush=True)
         self.run(
-            "up", "--no-build", "-d", "--wait", "--wait-timeout", "180", timeout=240
+            "up",
+            "--no-build",
+            "-d",
+            "--wait",
+            "--wait-timeout",
+            "180",
+            *services,
+            timeout=240,
         )
         self.emulator_url = self.url("max-emulator", "8080")
         with self.http.open(

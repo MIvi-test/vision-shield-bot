@@ -23,9 +23,7 @@ def main():
         for k, v in os.environ.items()
         if not k.startswith(("COMPOSE_", "BACKEND_TEST_"))
     }
-    contents = (ROOT / "compose.yaml").read_text() + (
-        ROOT / "compose.gc.yaml"
-    ).read_text()
+    contents = (ROOT / "compose.yaml").read_text()
     for key in re.findall(r"\$\{(\w+):-", contents):
         env.pop(key, None)
     sensitive = re.findall(r"\$\{(\w+):\?", contents)
@@ -58,8 +56,6 @@ def main():
             project,
             "-f",
             str(ROOT / "compose.yaml"),
-            "-f",
-            str(ROOT / "compose.gc.yaml"),
             "-f",
             str(overlay_path),
         ]

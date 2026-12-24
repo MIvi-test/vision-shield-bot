@@ -9,9 +9,7 @@ import secrets
 import socket
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from importlib import import_module
 from pathlib import Path
-from typing import Any, cast
 from unittest.mock import Mock
 from uuid import uuid4, uuid5
 
@@ -42,15 +40,12 @@ from backend.rate_limit import LimitResult
 from backend.submissions import register_campaign
 from backend_test_database import db_engine as db_engine
 from fastapi import FastAPI, Request
+from max_emulator import create_app
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from test_backend_publication import prepare_publication
 from test_backend_submissions import campaign_id as campaign_id
 
-pytest.importorskip(
-    "emulator_fixtures",
-    reason="S2 emulator requires PR #37; see docs/results/s2-backend-emulator.md",
-)
 pytestmark = pytest.mark.anyio
 FIXTURES = Path(__file__).parent / "fixtures/backend/s2-adapter"
 
@@ -116,7 +111,7 @@ async def emulator(monkeypatch):
     async with live_app(lambda origin: witness) as witness_origin:
 
         def factory(origin):
-            app = cast(Any, import_module("max_emulator")).create_app(
+            app = create_app(
                 token=os.environ["MAX_EMULATOR_TOKEN"],
                 management_token=os.environ["MAX_EMULATOR_MANAGEMENT_TOKEN"],
                 public_origin=origin,

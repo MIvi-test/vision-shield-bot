@@ -1,8 +1,15 @@
 # Инфраструктура
 
+Для всего стенда выполните `make up`, для инфраструктуры с портами
+на loopback выполните `make infra`. Оба режима используют
+[`setup_env.py`](scripts/setup_env.py) и [`local_stack.py`](scripts/local_stack.py).
+[Команды и параметры](../docs/operations.md#локальный-compose-s2).
+[Проверка локального запуска S2-19](../docs/results/s2-19-local-start.md).
+
 Стенд S2 описан в [compose.yaml](../compose.yaml). Обычный запуск поднимает
 PostgreSQL, RabbitMQ, MinIO, Redis, MAX-эмулятор, миграции, HTTP Backend,
-inbox-бот, dispatcher и notifier. [Dockerfile](../Dockerfile) содержит цели `backend`
+inbox-бот, dispatcher, notifier, панель, Fetcher, отправку заданий и приём
+результатов media, Publisher, уведомления о решении и GC. [Dockerfile](../Dockerfile) содержит цели `backend`
 и `max-emulator`; зависимости устанавливаются из `uv.lock` без dev-группы.
 Приложения работают с непривилегированным UID и read-only rootfs.
 База, брокер, MinIO и Redis доступны внутри сети Compose. HTTP-порты приложений
@@ -20,7 +27,7 @@ vhost файлового конвейера, маршрут повторов B2,
 Профиль `frontend` добавляет `moderator-ui`: Node собирает статику,
 Caddy раздаёт её на loopback-порту `PANEL_PORT` (8080) и проксирует API
 к `backend:8000`. Запуск: `docker compose up --build -d --wait moderator-ui backend`;
-для всего стенда — `docker compose --profile frontend up --build -d --wait`.
+для всего стенда — `make up`.
 Тома `panel-caddy-data` и `panel-caddy-config` сохраняют данные Caddy.
 
 `python3 infra/scripts/smoke_compose.py` собирает образы и проверяет
@@ -49,5 +56,5 @@ Backend с настоящими MinIO/RabbitMQ и их ролями в отде�
 Команда включена в `Pipeline Compose smoke`.
 [Сценарии, очистка и границы](../docs/results/s2-backend-pipeline.md).
 Для [S2-18](../docs/results/s2-18-gc.md) этот же стенд запускает
-`compose.gc.yaml`, создаёт роли из `storage/gc.sql` и `storage/gc.json`
+`quarantine-gc`, создаёт роли из `storage/gc.sql` и `storage/gc.json`
 и проверяет очистку незарегистрированного дубля.

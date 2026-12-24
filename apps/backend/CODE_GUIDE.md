@@ -283,7 +283,7 @@ DNS только для mock, а для реального MAX — `PublicResolv
 `quarantine_client()` использует ограниченные credentials `pipeline-fetch`.
 Процесс `run_quarantine.py` выбирает сетевой доступ по `MAX_MODE` и обходит
 заявки страницами. Для реального polling нужен явный список разрешённых хостов;
-для актуального S2-01 есть дополнение `compose.s2-backend.yaml`.
+для реального MAX есть дополнение `compose.s2-backend.yaml`.
 В mock разрешён только origin эмулятора; описание проверки —
 [Backend и S2-эмулятор](../../docs/results/s2-backend-emulator.md).
 При сбое между записью и регистрацией или при дубле возможен осиротевший объект.
@@ -757,8 +757,11 @@ MinIO и RabbitMQ, настоящими ролями и golden media result. Ф�
 [Протокол и ограничения](../../docs/results/s2-backend-pipeline.md).
 
 
-`compose.s2-emulator.yaml` запускает отдельные процессы Fetcher, media dispatcher,
-consumer результатов, Publisher и notifier решений с mock MAX. Скрипт
+`make up` через `compose.yaml` запускает Fetcher, media dispatcher,
+consumer результатов, Publisher и notifier решений с mock MAX.
+`infra/scripts/local_stack.py` передаёт один `MAX_SOURCE_ID` всем процессам
+MAX, задаёт канал по конфигурации Publisher и запускает GC после подготовки
+ролей. По умолчанию GC только подсчитывает кандидатов. Скрипт
 `infra/scripts/smoke_s2_backend.py` проверяет взаимодействие контейнеров через
 SDK, RabbitMQ, MinIO и HTTP API. Описание границы media и запуска приведено
 в [отчёте](../../docs/results/s2-backend-compose.md).

@@ -140,17 +140,13 @@ def test_s2_mock_runner_isolates_management_context_and_real_credentials(
         "COMPOSE_PROJECT_NAME",
         "MAX_BOT_TOKEN",
         "MAX_EMULATOR_MANAGEMENT_TOKEN",
-        "S2_EMULATOR_CONTEXT",
         "BACKEND_PUBLICATION_CHAT_ID",
         "MAX_SOURCE_ID",
     ):
         monkeypatch.setenv(key, inherited)
-    context = tmp_path / "s2-emulator"
-    (context / "apps/max-emulator").mkdir(parents=True)
-    (context / "apps/max-emulator/emulator_fixtures.py").touch()
     work = tmp_path / "work"
     work.mkdir()
-    smoke = S2BackendSmoke(work, tmp_path / "artifacts", context)
+    smoke = S2BackendSmoke(work, tmp_path / "artifacts")
     assert inherited not in smoke.environment.values()
     assert inherited not in smoke.env_file.read_text()
     assert smoke.env_file.stat().st_mode & 0o777 == 0o600
@@ -159,8 +155,11 @@ def test_s2_mock_runner_isolates_management_context_and_real_credentials(
         != smoke.credentials["MAX_EMULATOR_TOKEN"]
     )
     assert "MAX_BOT_TOKEN=" not in smoke.env_file.read_text()
-    assert f"S2_EMULATOR_CONTEXT={context}" in smoke.env_file.read_text()
-    assert smoke.command[-4:] == ["-p", smoke.project, "--profile", "s2-emulator"]
+    assert smoke.command[-2:] == ["-p", smoke.project]
+    assert (
+        smoke.credentials["POSTGRES_GC_PASSWORD"]
+        != smoke.credentials["MINIO_GC_PASSWORD"]
+    )
 
     sample = "http://max-emulator:8080/uploadImage?r=ephemeral http://max-emulator:8080/uploaded-media/ephemeral"
     assert "ephemeral" not in smoke.redact(sample)
