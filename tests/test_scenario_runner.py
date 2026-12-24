@@ -12,6 +12,7 @@ import yaml
 
 from infra.scenario_runner import engine
 from infra.scenario_runner.cli import main
+from infra.scenario_runner.emulator import Emulator, Violation, initial_state
 from infra.scenario_runner.loader import (
     DEFAULT_FILES,
     MAX_YAML,
@@ -138,6 +139,7 @@ def test_snapshot_mismatch_before_server(tmp_path, monkeypatch, change):
 @pytest.mark.parametrize("problem", ["assertion", "wait", "deadline", "cleanup"])
 async def test_failure_retained_on_cleanup_error(tmp_path, monkeypatch, problem):
     adapter = AsyncMock()
+    adapter.checkpoint.return_value = {}
     adapter.observe.return_value = 1
     adapter.effects.return_value = {}
 
@@ -173,6 +175,7 @@ async def test_failure_retained_on_cleanup_error(tmp_path, monkeypatch, problem)
 @pytest.mark.parametrize("early", [True, False])
 async def test_parallel_stop_and_timeout_cancel_siblings(tmp_path, monkeypatch, early):
     adapter = AsyncMock()
+    adapter.checkpoint.return_value = {}
     adapter.observe.return_value = 1
     adapter.effects.return_value = {}
     cancelled = asyncio.Event()
@@ -221,6 +224,12 @@ def test_local_suite_and_replay(tmp_path, monkeypatch):
     for report in reports:
         data = json.loads(report.read_text())
         assert data["cleanup"] == "passed"
+        assert data["initialization"] == "setup"
+        state = data["snapshot"]["state"]
+        assert (
+            state["files"][0]["sha256"] == data["snapshot"]["fixtures"]["seedling.png"]
+        )
+        assert state["channel"]["owner_id"] == state["user_id"]
         assert not any(
             key in report.read_text()
             for key in ["127.0.0.1", "/uploaded-media/", "token", "Authorization"]
@@ -249,6 +258,8 @@ def test_local_suite_and_replay(tmp_path, monkeypatch):
         )
         second = json.loads(next(replay.glob("*.json")).read_text())
         assert second["run_id"] != data["run_id"] and second["replay_match"]
+        assert second["initialization"] == "restore"
+        assert second["snapshot"] == data["snapshot"]
 
 
 @pytest.mark.anyio
@@ -362,3 +373,70 @@ def test_finish_if_cannot_skip_assertion_dependency(tmp_path):
     )
     with pytest.raises(Invalid):
         load(path)
+
+
+@pytest.mark.anyio
+async def test_restore_after_interruption_skips_setup(monkeypatch):
+    plan = load(EXAMPLES / "EMU-02.yaml")
+    original = await engine.run(plan)
+    assert original["exit_code"] == 0 and "state" not in plan.snapshot
+    setup = AsyncMock(side_effect=AssertionError)
+    monkeypatch.setattr(Emulator, "setup", setup)
+    previous = {"snapshot": original["snapshot"], "exit_code": 4}
+    restored = await engine.run(plan, previous)
+    setup.assert_not_called()
+    assert restored["exit_code"] == 0 and restored["replay_match"] is None
+    assert restored["effects"] == original["effects"]
+
+
+@pytest.mark.anyio
+async def test_restore_rejects_dirty_instance_without_reset():
+    plan = load(HISTORY)
+    async with engine.local_emulator(plan) as adapter:
+        await adapter.setup()
+        checkpoint = await adapter.checkpoint()
+        with pytest.raises(Violation, match="чистый"):
+            await adapter.restore(checkpoint)
+        assert await adapter.checkpoint() == checkpoint
+
+
+@pytest.mark.parametrize(
+    "change", ["missing", "version", "permissions", "file", "extra"]
+)
+def test_invalid_checkpoint_rejected_before_start(tmp_path, monkeypatch, change):
+    plan = load(HISTORY)
+    state = initial_state(plan)
+    snapshot = {**plan.snapshot, "state": state}
+    if change == "missing":
+        del snapshot["state"]
+    elif change == "version":
+        state["version"] = True
+    elif change == "permissions":
+        state["channel"]["permissions"] = []
+    elif change == "file":
+        state["files"][0]["name"] = "../outside"
+    else:
+        state["extra"] = "unexpected"
+    path = tmp_path / "report.json"
+    path.write_text(
+        json.dumps({"snapshot": snapshot, "initialization": "setup", "exit_code": 4})
+    )
+    server = Mock(side_effect=AssertionError)
+    monkeypatch.setattr(engine, "local_emulator", server)
+    assert main(["replay", str(path), str(HISTORY), "--output", str(tmp_path)]) == 2
+    server.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_readback_failure_prevents_steps(monkeypatch):
+    plan = load(HISTORY)
+    previous = {
+        "snapshot": {**plan.snapshot, "state": initial_state(plan)},
+        "exit_code": 4,
+    }
+    register = AsyncMock()
+    monkeypatch.setattr(Emulator, "register", register)
+    result = await engine.run(plan, previous)
+    register.assert_awaited_once_with("seedling.png")
+    assert result["steps"] == [] and result["exit_code"] == 1
+    assert result["cleanup"] == "passed"

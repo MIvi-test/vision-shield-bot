@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import httpx
 
-from .emulator import Emulator, Violation, local_emulator
+from .emulator import Emulator, Violation, local_emulator, validate_state
 from .loader import Invalid, Plan
 
 COMPARE = {
@@ -97,7 +97,6 @@ async def step_once(
 
 
 async def execute(adapter: Emulator, scenario: dict, report: dict):
-    await adapter.setup()
     for i, step in enumerate(scenario["steps"], 1):
         record = {}
         report["steps"].append(record)
@@ -133,7 +132,14 @@ def outcomes(steps, depth=0):
 def baseline(plan: Plan, previous: dict | None):
     if previous is None:
         return None
-    if not isinstance(previous, dict) or previous.get("snapshot") != plan.snapshot:
+    if not isinstance(previous, dict) or not isinstance(previous.get("snapshot"), dict):
+        raise Invalid("В отчёте отсутствует снимок")
+    manifest = previous["snapshot"].copy()
+    if "state" in manifest:
+        validate_state(plan, manifest.pop("state"))
+    elif "initialization" in previous:
+        raise Invalid("В отчёте отсутствует состояние эмулятора")
+    if manifest != plan.snapshot:
         raise Invalid("Сценарий или фикстуры отличаются от исходного запуска")
     code = previous.get("exit_code")
     if type(code) is not int or code not in {0, 1, 3, 4, 5}:
@@ -155,7 +161,7 @@ async def run(plan: Plan, previous: dict | None = None) -> dict:
         "run_id": uuid4().hex,
         "id": scenario["id"],
         "version": scenario["version"],
-        "snapshot": plan.snapshot,
+        "snapshot": plan.snapshot.copy(),
         "steps": [],
         "assertions": [],
         "exit_code": 0,
@@ -168,6 +174,14 @@ async def run(plan: Plan, previous: dict | None = None) -> dict:
     try:
         async with asyncio.timeout(scenario["timeout_ms"] / 1000):
             adapter = await stack.enter_async_context(local_emulator(plan))
+            if previous is not None and "state" in previous["snapshot"]:
+                await adapter.restore(previous["snapshot"]["state"])
+                mode = "restore"
+            else:
+                await adapter.setup()
+                mode = "setup"
+            report["snapshot"]["state"] = await adapter.checkpoint()
+            report["initialization"] = mode
             await execute(adapter, scenario, report)
             report["effects"] = await adapter.effects()
             if previous is not None and expected is not None:
