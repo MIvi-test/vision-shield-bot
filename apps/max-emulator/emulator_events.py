@@ -4,6 +4,7 @@ import asyncio
 import heapq
 from collections import deque
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from itertools import islice
 
@@ -116,23 +117,23 @@ class EventLog:
         }
 
     async def poll(
-        self, marker: int | None, limit: int, timeout: int, types: set[str]
+        self, marker: int | None, limit: int, poll_seconds: int, types: set[str]
     ) -> dict:
         if self.active_polls >= MAX_POLLS:
             raise MaxError(429, "emulator.capacity", "Polling capacity exhausted")
         self.active_polls += 1
         try:
-            return await self._poll(marker, limit, timeout, types)
+            return await self._poll(marker, limit, poll_seconds, types)
         finally:
             self.active_polls -= 1
 
     async def _poll(
-        self, marker: int | None, limit: int, timeout: int, types: set[str]
+        self, marker: int | None, limit: int, poll_seconds: int, types: set[str]
     ) -> dict:
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + timeout
+        deadline = loop.time() + poll_seconds
         now = self.clock()
-        delivery_deadline = now + timeout
+        delivery_deadline = now + poll_seconds
         self.refresh(now)
         cursor = max(self.marker - 1, self.floor) if marker is None else marker
         if cursor > self.marker:
@@ -158,9 +159,7 @@ class EventLog:
                 return {"updates": updates, "marker": cursor}
             if self.pending:
                 remaining = min(remaining, self.pending[0][0] - now)
-            try:
+            # Either a delivery became eligible or the polling window closed.
+            with suppress(TimeoutError):
                 await asyncio.wait_for(self.changed.wait(), remaining)
-            except TimeoutError:
-                # Either a delivery became eligible or the polling window closed.
-                pass
             now = self.clock()

@@ -208,6 +208,17 @@ class PublicResolver(AbstractResolver):
         pass
 
 
+def _check_download_status(status: int) -> None:
+    if status != 200:
+        if status == 413:
+            raise FetchError("FILE_TOO_LARGE")
+        if status in {404, 410}:
+            raise FetchError("ATTACHMENT_NOT_FOUND")
+        if status in {400, 415}:
+            raise FetchError("ATTACHMENT_INVALID")
+        raise FetchError("ATTACHMENT_UNAVAILABLE")
+
+
 async def download_attachment(
     url: str,
     destination: BinaryIO,
@@ -246,14 +257,7 @@ async def download_attachment(
                             raise FetchError("ATTACHMENT_UNAVAILABLE")
                         url = urljoin(url, location)
                         continue
-                    if response.status != 200:
-                        if response.status == 413:
-                            raise FetchError("FILE_TOO_LARGE")
-                        if response.status in {404, 410}:
-                            raise FetchError("ATTACHMENT_NOT_FOUND")
-                        if response.status in {400, 415}:
-                            raise FetchError("ATTACHMENT_INVALID")
-                        raise FetchError("ATTACHMENT_UNAVAILABLE")
+                    _check_download_status(response.status)
                     if (
                         response.headers.get("Content-Encoding", "identity").lower()
                         != "identity"
