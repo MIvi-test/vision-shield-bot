@@ -4,6 +4,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,6 +14,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def main():
+    docker = shutil.which("docker")
+    if docker is None:
+        raise RuntimeError("Docker CLI not found")
     project = "backend-pipeline-" + secrets.token_hex(6)
     env = {
         k: v
@@ -46,7 +50,7 @@ def main():
         overlay_path = Path(directory) / "ports.json"
         overlay_path.write_text(json.dumps(overlay))
         command = [
-            "docker",
+            docker,
             "compose",
             "--env-file",
             "/dev/null",
@@ -61,7 +65,7 @@ def main():
         ]
 
         def run(*args, capture=False, timeout=600):
-            result = subprocess.run(
+            result = subprocess.run(  # noqa: S603 - fixed Compose arguments, no shell
                 command + list(args),
                 cwd=ROOT,
                 env=env,
@@ -150,9 +154,9 @@ def main():
         finally:
             run("down", "-v", "--remove-orphans", timeout=120)
             # Built images belong only to this run, not to the user's stack.
-            subprocess.run(
+            subprocess.run(  # noqa: S603 - only generated test image names
                 [
-                    "docker",
+                    docker,
                     "image",
                     "rm",
                     f"{project}-backend:test",

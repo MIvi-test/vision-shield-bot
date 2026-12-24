@@ -161,7 +161,7 @@ async def test_only_explicit_attachment_rejection_is_retryable(status, code, err
     publisher = MaxPublisher(bot, Mock(), chat_id=123, upload_hosts=frozenset())
     attachment = AttachmentUpload(
         type=UploadType.IMAGE,
-        payload=AttachmentPayload(token="synthetic-upload-result"),
+        payload=AttachmentPayload(token=uuid4().hex),
     )
     with pytest.raises(error):
         await publisher.send_prepared(attachment)

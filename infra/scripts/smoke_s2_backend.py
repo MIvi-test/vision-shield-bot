@@ -115,7 +115,7 @@ class S2BackendSmoke(ComposeSmoke):
         else:
             data = json.dumps(body).encode() if body is not None else None
             headers["Content-Type"] = "application/json"
-        request = urllib.request.Request(
+        request = urllib.request.Request(  # noqa: S310 - url() enforces loopback HTTP
             self.emulator_url + "/__test__" + path, data=data, headers=headers
         )
         with self.http.open(request, timeout=10) as response:
@@ -125,7 +125,7 @@ class S2BackendSmoke(ComposeSmoke):
         headers = {"Origin": "http://localhost", "Content-Type": "application/json"}
         if csrf:
             headers["X-CSRF-Token"] = csrf
-        request = urllib.request.Request(
+        request = urllib.request.Request(  # noqa: S310 - url() enforces loopback HTTP
             self.panel_url + "/api" + path,
             data=json.dumps(body).encode() if body is not None else None,
             headers=headers,
@@ -501,8 +501,10 @@ def main():
                 f"{smoke.project}-{component}:smoke"
                 for component in ("backend", "max-emulator", "minio", "storage-init")
             ]
-            subprocess.run(
-                ["docker", "image", "rm", *images], check=False, capture_output=True
+            subprocess.run(  # noqa: S603 - only generated test image names
+                [smoke.command[0], "image", "rm", *images],
+                check=False,
+                capture_output=True,
             )
             (smoke.artifacts / "result.json").write_text(
                 json.dumps(
