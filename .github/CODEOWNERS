@@ -1,6 +1,7 @@
 # Dev1 owns the skills trust boundary. See infra/security/skills/README.md.
 /.github/CODEOWNERS @MIvi-test
 /.github/workflows/skills-security.yml @MIvi-test
+/.github/workflows/skills-security-pr.yml @MIvi-test
 /infra/security/skills/ @MIvi-test
 /tests/test_skills_audit.py @MIvi-test
 /.agents/ @MIvi-test
