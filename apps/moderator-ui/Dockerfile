@@ -4,6 +4,7 @@ COPY package.json package-lock.json .npmrc ./
 RUN npm ci --no-audit --no-fund
 COPY index.html tsconfig*.json vite.config.ts ./
 COPY src/ src/
+COPY mock/ mock/
 COPY public/ public/
 RUN npm run build
 
