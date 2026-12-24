@@ -54,7 +54,7 @@ def compose(
                 }
             }
         )
-    result = subprocess.run(
+    result = subprocess.run(  # noqa: S603 - fixed Compose subcommands, no shell
         [*command, *args],
         cwd=ROOT,
         env=os.environ | (overrides or {}),
@@ -89,14 +89,16 @@ def management(address, token, path, body=None):
         connection.close()
 
 
-def sql(statement):
+def sql(statement, value=""):
     return compose(
         "exec",
         "-T",
         "postgres",
         "sh",
         "-ec",
-        'exec psql -XAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+        'exec psql -XAt -v ON_ERROR_STOP=1 -v "value=$1" -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+        "sh",
+        value,
         stdin=statement,
         capture=True,
     )
@@ -105,7 +107,7 @@ def sql(statement):
 def prepare_backend(campaign, password):
     if campaign:
         campaign = str(UUID(campaign))
-        if sql(f"SELECT count(*) FROM campaigns WHERE id = '{campaign}'") != "1":
+        if sql("SELECT count(*) FROM campaigns WHERE id = :'value'", campaign) != "1":
             raise ValueError("Кампания BACKEND_CAMPAIGN_ID отсутствует в локальной БД")
     else:
         # register_campaign also changes the active rules version. Never
@@ -127,7 +129,10 @@ def prepare_backend(campaign, password):
             capture=True,
         )
         campaign = str(UUID(output.removeprefix("BACKEND_CAMPAIGN_ID=")))
-    if sql(f"SELECT count(*) FROM panel_accounts WHERE username = '{ACCOUNT}'") == "0":
+    if (
+        sql("SELECT count(*) FROM panel_accounts WHERE username = :'value'", ACCOUNT)
+        == "0"
+    ):
         compose(
             "exec",
             "-T",

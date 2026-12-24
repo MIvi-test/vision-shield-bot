@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import os
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid5
@@ -153,10 +154,8 @@ def invalid_result_diagnostic(body: bytes, queue: str) -> bytes:
                 for key in ("event_id", "operation_id", "submission_id"):
                     candidate = value.get(key)
                     if isinstance(candidate, str) and len(candidate) == 36:
-                        try:
+                        with suppress(ValueError):
                             diagnostic[key] = str(UUID(candidate))
-                        except ValueError:
-                            pass
         except ValueError, UnicodeDecodeError:
             pass
     return json.dumps(diagnostic).encode("utf-8")

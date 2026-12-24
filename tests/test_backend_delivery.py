@@ -40,8 +40,9 @@ def test_outbox_dedup_and_confirm_rollback(db_engine):
     store.save_batch(1, 2, [message()])
 
     class Publisher:
-        sent = []
-        fail = True
+        def __init__(self):
+            self.sent = []
+            self.fail = True
 
         def basic_publish(self, **kwargs):
             self.sent.append(kwargs)

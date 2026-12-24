@@ -194,7 +194,9 @@ def test_category_files_follows_continuation() -> None:
 def candidate_for(body: bytes, **changes: Any) -> Candidate:
     candidate, _ = evaluate(PAGE, LIMITS)
     assert candidate is not None
-    with_hash = dataclasses.replace(candidate, sha1=hashlib.sha1(body).hexdigest())
+    with_hash = dataclasses.replace(
+        candidate, sha1=hashlib.sha1(body, usedforsecurity=False).hexdigest()
+    )
     return dataclasses.replace(with_hash, **changes)
 
 

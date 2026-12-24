@@ -524,7 +524,7 @@ async def test_terminal_result_once_and_approval_forbidden(
             PanelAccount(
                 id=moderator,
                 username="pipeline-moderator",
-                password_hash="unused",
+                password_hash=secrets.token_hex(32),
                 active=True,
                 role="moderator",
             )

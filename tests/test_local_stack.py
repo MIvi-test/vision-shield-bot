@@ -184,7 +184,9 @@ def test_start_orders_initialization_and_shares_generation(checkout, monkeypatch
 def test_reuse_configured_campaign_and_moderator(monkeypatch):
     known = str(uuid4())
     monkeypatch.setattr(
-        local_stack, "sql", lambda query: known if "SELECT id" in query else "1"
+        local_stack,
+        "sql",
+        lambda query, value="": known if "SELECT id" in query else "1",
     )
     monkeypatch.setattr(
         local_stack,
@@ -195,11 +197,28 @@ def test_reuse_configured_campaign_and_moderator(monkeypatch):
     assert local_stack.prepare_backend(known, secrets.token_hex(24)) == known
 
 
+def test_backend_lookups_pass_values_separately(monkeypatch):
+    calls = []
+
+    def compose(*args, stdin, capture):
+        calls.append((args, stdin))
+        return "1"
+
+    monkeypatch.setattr(local_stack, "compose", compose)
+    campaign = str(uuid4())
+    local_stack.prepare_backend(campaign, secrets.token_hex(24))
+    assert [args[-1] for args, _ in calls] == [campaign, local_stack.ACCOUNT]
+    for args, statement in calls:
+        assert args[-1] not in statement and ":'value'" in statement
+        assert "value=$1" in args[-3]
+
+
 def test_compose_separates_mock_and_polling(checkout):
+    docker = shutil.which("docker")
     if (
-        not shutil.which("docker")
-        or subprocess.run(
-            ["docker", "compose", "version"], capture_output=True
+        not docker
+        or subprocess.run(  # noqa: S603 - fixed Docker version probe
+            [docker, "compose", "version"], capture_output=True
         ).returncode
     ):
         pytest.skip("Compose is optional for local Python tests")
@@ -213,7 +232,7 @@ def test_compose_separates_mock_and_polling(checkout):
         BACKEND_MAX_UPLOAD_HOSTS="upload.invalid",
     )
     command = [
-        "docker",
+        docker,
         "compose",
         "--env-file",
         str(checkout / ".env"),
@@ -222,7 +241,7 @@ def test_compose_separates_mock_and_polling(checkout):
     ]
 
     def render():
-        return subprocess.run(
+        return subprocess.run(  # noqa: S603 - fixed Compose config command
             [*command, "config", "--format", "json"],
             cwd=setup_env.ROOT,
             env=env,

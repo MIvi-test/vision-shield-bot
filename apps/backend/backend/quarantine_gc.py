@@ -141,7 +141,7 @@ def collect(db, storage, *, now: datetime, apply: bool = False) -> Report:
             objects = page.get("Contents", [])
             report.scanned += len(objects)
             old = [c for obj in objects if (c := candidate(obj, cutoff))]
-            for group in batched(unreferenced(db, old), 25):
+            for group in batched(unreferenced(db, old), 25, strict=False):
                 sweep(db, storage, group, report, apply=apply)
                 if report.capped:
                     return report

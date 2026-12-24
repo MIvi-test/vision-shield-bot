@@ -69,7 +69,7 @@ def fetch_manifest(
             target.unlink()
         try:
             with_retry(
-                lambda: fetch_file(
+                lambda row=row, target=target: fetch_file(
                     row["file_url"],
                     target,
                     max_bytes,
