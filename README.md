@@ -45,8 +45,11 @@ docker compose exec backend python apps/backend/create_account.py --username mod
 
 По умолчанию бот работает в режиме проверки связи. Чтобы включить приём заявок,
 [создайте кампанию и пройдите демо](docs/operations.md#включить-приём-заявок-и-пройти-демо).
-Перед перезапуском эмулятора остановите бота и задайте новый `MAX_SOURCE_ID` —
-[порядок перезапуска и работа с данными](docs/operations.md#остановка-перезапуск-и-данные).
+Для [проверки таймаутов и лимитов](apps/max-emulator/README.md#управляемые-отказы-s2-14)
+используйте отдельный экземпляр. По умолчанию отказы выключены.
+Перед перезапуском эмулятора остановите `bot`, `dispatcher` и `notifier`,
+затем задайте новый `MAX_SOURCE_ID` по
+[инструкции перезапуска](docs/operations.md#остановка-перезапуск-и-данные).
 Секреты храните в локальном `.env`, исключённом из Git.
 
 ## Разработка и проверки
@@ -58,7 +61,7 @@ uv sync --locked
 uv run ruff check .
 uv run ruff format --check .
 uv run ty check
-uv run pytest
+uv run pytest tests
 ```
 
 Проверка запуска стенда и заявок — `python3 infra/scripts/smoke_compose.py`.
@@ -69,8 +72,12 @@ uv run pytest
 ## Документация
 
 Развитие тестового MAX-стенда описано в [плане S2-12–S2-17](docs/max-emulator-plan.md).
-[Заготовки сценариев](tests/scenarios/max/README.md) включают ручной путь
-для S2-10, управляемые отказы и каталог тестовых файлов.
+[Scenario Runner](tests/scenarios/max/README.md) запускает автономные
+YAML-сценарии публикации, повтора событий и потери ответа без Docker.
+
+```bash
+uv run --locked python -m infra.scenario_runner run tests/scenarios/max/regression
+```
 
 - [Архитектура](docs/ARCHITECTURE.md) и [план задач](docs/sprints.md).
 - [Запуск и эксплуатация](docs/operations.md).

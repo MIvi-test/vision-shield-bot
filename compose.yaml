@@ -169,7 +169,11 @@ services:
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
+    volumes:
+      - max-profile:/var/lib/max-profile
     environment:
+      MAX_EMULATOR_PROFILE: /var/lib/max-profile/profile.yaml
+      MAX_EMULATOR_LOAD_PROFILE: ${MAX_EMULATOR_LOAD_PROFILE:-0}
       MAX_EMULATOR_TOKEN: ${MAX_EMULATOR_TOKEN:?Set MAX_EMULATOR_TOKEN in .env}
       MAX_EMULATOR_MANAGEMENT_TOKEN: ${MAX_EMULATOR_MANAGEMENT_TOKEN:?Set MAX_EMULATOR_MANAGEMENT_TOKEN in .env}
       MAX_EMULATOR_PUBLIC_ORIGIN: ${MAX_EMULATOR_PUBLIC_ORIGIN:-http://max-emulator:8080}
@@ -183,8 +187,8 @@ services:
         - -c
         - >-
           import os, urllib.request;
-          urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8080/me',
-          headers={'Authorization': os.environ['MAX_EMULATOR_TOKEN']}), timeout=3).close()
+          urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8080/__test__/state',
+          headers={'X-Emulator-Token': os.environ['MAX_EMULATOR_MANAGEMENT_TOKEN']}), timeout=3).close()
       interval: 5s
       timeout: 5s
       retries: 12
@@ -359,6 +363,7 @@ networks:
     internal: true
 
 volumes:
+  max-profile:
   pipeline-objects:
   panel-caddy-data:
   panel-caddy-config:
