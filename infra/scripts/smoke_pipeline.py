@@ -8,7 +8,28 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
-WORKER_CHECK = """
+DNS_CHECK = """
+# Check DNS itself before interpreting negative lookups on the internal network.
+getent hosts rabbitmq >/dev/null
+check_hidden() {
+    if getent hosts "$1" >/dev/null; then
+        echo "Unexpected DNS visibility: $1" >&2
+        return 1
+    else
+        # Alpine getent returns 2 for an absent key. Other errors must fail.
+        test "$?" -eq 2
+    fi
+}
+check_hidden postgres & pg=$!
+check_hidden redis & redis=$!
+check_hidden max-emulator & emulator=$!
+wait "$pg"
+wait "$redis"
+wait "$emulator"
+"""
+
+WORKER_CHECK = (
+    """
 set -eu
 test "$(id -u)" != 0
 test ! -S /var/run/docker.sock
@@ -30,11 +51,12 @@ test "$(cat /sys/fs/cgroup/memory.swap.max)" = 0
 echo "$STORAGE_ROLE probe: memory.max=$memory_limit, memory.swap.max=0"
 nc -w 3 rabbitmq 5672 </dev/null
 if nc -w 2 "$DB_ADDRESS" 5432 </dev/null; then exit 1; fi
-! getent hosts postgres || exit 1
-! getent hosts redis || exit 1
-! getent hosts max-emulator || exit 1
+"""
+    + DNS_CHECK
+    + """
 awk '$2=="00000000" {exit 1}' /proc/net/route
 """
+)
 
 # Read and write an existing synthetic key so missing objects cannot mask an ACL error.
 OBJECT_CHECK = """
