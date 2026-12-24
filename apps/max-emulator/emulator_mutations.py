@@ -119,7 +119,8 @@ class Mutation(BaseModel):
             raise ValueError("Mutation target vanished")
         parent, key = target
         if isinstance(parent, list):
-            assert isinstance(key, int)
+            if not isinstance(key, int):
+                raise ValueError("Invalid array index")
             if self.op == "add":
                 parent.insert(key, self.value)
             elif self.op == "remove":

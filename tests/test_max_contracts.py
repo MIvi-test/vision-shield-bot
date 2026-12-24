@@ -30,7 +30,7 @@ def anyio_backend():
 
 
 def test_registry_covers_recordings():
-    assert SDK == f"maxapi {version('maxapi')}"
+    assert f"maxapi {version('maxapi')}" == SDK
     assert len(REGISTRY) == len(CASES) == 22
     assert REGISTRY.keys() == {path.stem for path in FIXTURES.glob("*.json")}
     for case in CASES:
