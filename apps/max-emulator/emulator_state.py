@@ -1,6 +1,7 @@
 """Single-process state and atomic transitions for the supported MAX objects."""
 
 import asyncio
+import secrets
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -104,6 +105,7 @@ class State:
         self._clear()
 
     def _clear(self) -> None:
+        self.history_id = secrets.token_hex(16)
         self.users: dict[int, int] = {}
         self.channels: dict[int, Channel] = {}
         self.messages: dict[str, Message] = {}
@@ -127,6 +129,7 @@ class State:
     def summary(self) -> dict:
         self.events.refresh()
         return {
+            "history_id": self.history_id,
             "users": len(self.users),
             "channels": len(self.channels),
             "messages": sum(not message.deleted for message in self.messages.values()),
