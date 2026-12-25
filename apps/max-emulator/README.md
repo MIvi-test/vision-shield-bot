@@ -11,6 +11,9 @@
 запуск и настройка токенов не требуются. Runner создаёт свой экземпляр
 эмулятора и закрывает его по завершении сценария.
 
+[Генератор нагрузки S2-17](../../docs/results/s2-17-max-workload.md) запускается
+через `uv run --locked python -m infra.workload` в отдельном локальном окружении.
+
 ## Запуск
 
 Из корня репозитория:
@@ -248,6 +251,7 @@ uv run ruff check .
 uv run ruff format --check .
 uv run ty check
 uv run --locked pytest tests/test_max_emulator*.py
+uv run --locked pytest tests/test_max_contract*.py tests/test_max_mutations.py
 ```
 
 Тесты в `tests/test_max_emulator.py` проверяют polling, авторизацию,
@@ -259,6 +263,12 @@ uv run --locked pytest tests/test_max_emulator*.py
 
 Сценарии S2-13 проверяют файлы и доставку событий. Для S2-14 отдельно
 описаны [наблюдения и границы приёмки](../../docs/results/s2-14-max-emulator-faults.md).
+
+[S2-16](../../docs/results/s2-16-max-contracts.md) сверяет ответы эмулятора
+с 22 записями MAX и проверяет реакцию `maxapi 1.2.3` на
+[мутации JSON](FAULTS.md#мутации-ответов-s2-16). Для этих тестов достаточно
+локального эмулятора. При чтении поста канала возвращается `stat.views`,
+в polling и callback статистика опускается.
 
 **S1-05 выполнена Dev1 — Ильёй:** реализация и SDK/контрактные тесты вошли
 в PR #7 (`5a4ac7a`), где зафиксированы 18 проходящих тестов. Выполненная

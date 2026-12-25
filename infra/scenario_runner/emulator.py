@@ -3,18 +3,16 @@
 import asyncio
 import hashlib
 import json
-import secrets
-import socket
 from contextlib import asynccontextmanager
 
 import httpx
-import uvicorn
 from emulator_fault_models import Profile
 from emulator_models import PERMISSIONS, UploadConfiguration
-from max_emulator import create_app
 from maxapi import Bot
 from maxapi.client.default import DefaultConnectionProperties
 from maxapi.types.input_media import InputMediaBuffer
+
+from infra.local_max import local_server
 
 from .loader import Invalid, Plan
 
@@ -54,49 +52,18 @@ def validate_state(plan: Plan, state: dict) -> None:
 
 @asynccontextmanager
 async def local_emulator(plan: Plan):
-    token, control = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
-        app = create_app(
-            token, management_token=control, public_origin=origin, environment={}
+    async with local_server() as (http, token, control):
+        bot = Bot(
+            token=token,
+            auto_requests=False,
+            after_upload_attempts=1,
+            default_connection=DefaultConnectionProperties(max_retries=0),
         )
-        server = uvicorn.Server(
-            uvicorn.Config(
-                app,
-                access_log=False,
-                log_config=None,
-                log_level="critical",
-                timeout_graceful_shutdown=1,
-            )
-        )
-        task = asyncio.create_task(server.serve(sockets=[sock]))
+        bot.set_api_url(str(http.base_url).rstrip("/"))
         try:
-            while not server.started:
-                if task.done():
-                    await task
-                    raise RuntimeError("Server failed to start")
-                await asyncio.sleep(0.01)
-            async with httpx.AsyncClient(base_url=origin, trust_env=False) as http:
-                bot = Bot(
-                    token=token,
-                    auto_requests=False,
-                    after_upload_attempts=1,
-                    default_connection=DefaultConnectionProperties(max_retries=0),
-                )
-                bot.set_api_url(origin)
-                try:
-                    yield Emulator(plan, http, bot, token, control)
-                finally:
-                    await bot.close_session()
+            yield Emulator(plan, http, bot, token, control)
         finally:
-            server.should_exit = True
-            try:
-                await task
-            finally:
-                if not task.done():
-                    task.cancel()
-                    await asyncio.gather(task, return_exceptions=True)
+            await bot.close_session()
 
 
 class Emulator:

@@ -213,7 +213,7 @@ class State:
             data["recipient"]["user_id"] = BOT_ID if incoming else chat_id
         if chat_type != "channel":
             data["sender"] = user(sender_id if sender_id is not None else BOT_ID, now)
-        elif not incoming:
+        else:
             data["stat"] = {"views": 0}
         self.messages[data["body"]["mid"]] = Message(chat_id, data, incoming)
         return data
@@ -293,7 +293,8 @@ class State:
         update = {
             "update_type": "message_created",
             "timestamp": now,
-            "message": message,
+            # Channel history has view counts, but updates omit them.
+            "message": {key: value for key, value in message.items() if key != "stat"},
         }
         if "sender" in message:
             update["user_locale"] = "ru"

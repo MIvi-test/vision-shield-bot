@@ -17,6 +17,7 @@ from emulator_fault_models import (
     Window,
 )
 from emulator_models import MaxError
+from emulator_mutations import Mutation
 from emulator_rate_limits import Limiter
 
 
@@ -119,7 +120,13 @@ class Engine:
         return [r for r in self.index.get(operation, []) if r.matches(fields, query)]
 
     def choose(
-        self, seed: int, phase: Phase, rules: list[Rule], file_size: int = 0
+        self,
+        seed: int,
+        phase: Phase,
+        rules: list[Rule],
+        file_size: int = 0,
+        *,
+        result: object = None,
     ) -> Action | None:
         now = self.clock()
         selected = None
@@ -127,6 +134,8 @@ class Engine:
             if rule.phase != phase:
                 continue
             if isinstance(rule.action, Abort) and rule.action.after_bytes >= file_size:
+                continue
+            if isinstance(rule.action, Mutation) and not rule.action.applies(result):
                 continue
             counter = self.counts[rule.id]
             if rule.ttl_ms is not None and now >= counter.since + rule.ttl_ms / 1000:

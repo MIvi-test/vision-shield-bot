@@ -6,6 +6,7 @@ from typing import Annotated, Literal, Self
 
 from emulator_fixtures import MAX_FILE_BYTES
 from emulator_models import BOT_ID
+from emulator_mutations import Mutation
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 QUERY_INT = TypeAdapter(int)
@@ -173,7 +174,7 @@ class Failure(Model):
     ]
 
 
-Action = Delay | Timeout | Error | Throttle | Abort | Failure
+Action = Delay | Timeout | Error | Throttle | Abort | Failure | Mutation
 
 
 class Rule(Model):
@@ -208,6 +209,12 @@ class Rule(Model):
         operations = self.match.operations
         if not operations:
             raise ValueError("Impossible predicate")
+        if isinstance(self.action, Mutation) and (
+            self.phase != "after_effect"
+            or len(operations) != 1
+            or any(ROUTES[op].file and op != "upload_image" for op in operations)
+        ):
+            raise ValueError("Mutation requires one JSON operation in after_effect")
         if isinstance(self.action, Abort) and (
             operations != {"download_fixture"} or self.phase != "after_effect"
         ):
