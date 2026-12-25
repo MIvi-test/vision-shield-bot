@@ -7,6 +7,8 @@
 !apps/backend/**
 !apps/max-emulator/
 !apps/max-emulator/**
+!apps/media-worker/
+!apps/media-worker/**
 !packages/
 !packages/contracts/
 !packages/contracts/events/

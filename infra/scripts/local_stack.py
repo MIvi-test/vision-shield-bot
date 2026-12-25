@@ -12,6 +12,7 @@ from uuid import UUID
 from setup_env import ROOT, assignments, setup_env
 
 CONSUMERS = (
+    "media-worker",
     "bot",
     "dispatcher",
     "notifier",
@@ -38,6 +39,8 @@ def compose(
         "compose.yaml",
         "--profile",
         "frontend",
+        "--profile",
+        "media",
     ]
     if publish:
         # Only the host development mode needs database and broker ports.
@@ -179,7 +182,15 @@ def start_stack():
     bot = services["bot"]["environment"]
     if bot["MAX_MODE"] != "mock":
         raise ValueError("Локальная инициализация разрешена только в режиме mock")
-    compose("build", "backend", "max-emulator", "moderator-ui", "minio", "storage-init")
+    compose(
+        "build",
+        "media-worker",
+        "backend",
+        "max-emulator",
+        "moderator-ui",
+        "minio",
+        "storage-init",
+    )
     # Stop every reader of the source before Compose can replace the emulator.
     compose("stop", *CONSUMERS)
     compose(

@@ -1,5 +1,7 @@
-"""Exercise S2 Backend processes in Compose with an explicit golden media boundary."""
+"""Exercise S2 Backend and the optional browser and media worker in Compose."""
 
+import argparse
+import asyncio
 import hashlib
 import http.cookiejar
 import json
@@ -14,6 +16,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from textwrap import dedent
 from uuid import UUID, uuid5
 
 import pika
@@ -35,9 +38,21 @@ PROCESSES = (
 
 
 class S2BackendSmoke(ComposeSmoke):
-    def __init__(self, work: Path, artifacts: Path):
-        super().__init__(work, artifacts)
-        self.credentials["PANEL_PASSWORD"] = secrets.token_urlsafe(24)
+    def __init__(
+        self,
+        work: Path,
+        artifacts: Path,
+        *,
+        media_worker: bool = False,
+        browser: bool = False,
+    ):
+        self.media_worker = media_worker
+        self.browser_origin = ""
+        super().__init__(work, artifacts, panel=browser, browser=browser)
+        self.environment.pop("S2_SMOKE_ORIGINS", None)
+        self.report = {"steps": [], "assertions": []}
+        if not browser:
+            self.credentials["PANEL_PASSWORD"] = secrets.token_urlsafe(24)
         self.write_environment()
         override = work / "override.yaml"
         rows = ["services:"]
@@ -50,10 +65,20 @@ class S2BackendSmoke(ComposeSmoke):
             if service == "backend":
                 rows += [
                     "    environment:",
-                    "      BACKEND_ALLOWED_ORIGINS: http://localhost",
+                    "      BACKEND_ALLOWED_ORIGINS: ${S2_SMOKE_ORIGINS}",
                 ]
+        if media_worker:
+            rows += ["  media-worker:", f"    image: {self.project}-media-worker:smoke"]
+        if browser:
+            rows += [
+                "  moderator-ui:",
+                f"    image: {self.project}-panel:smoke",
+                '    ports: !override ["127.0.0.1::8080"]',
+            ]
         rows += ["  rabbitmq:", '    ports: !override ["127.0.0.1::5672"]']
         override.write_text("\n".join(rows) + "\n")
+        if media_worker:
+            self.command.extend(["--profile", "media"])
         self.panel_http = urllib.request.build_opener(
             urllib.request.ProxyHandler({}),
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
@@ -69,7 +94,12 @@ class S2BackendSmoke(ComposeSmoke):
         )
         return re.sub(r"/uploadImage\?[^\s\"']+", "/uploadImage?[REDACTED]", value)
 
-    def control(self, path: str, body=None):
+    def write_environment(self, campaign: str = "") -> None:
+        super().write_environment(campaign)
+        with self.env_file.open("a") as stream:
+            stream.write(f"S2_SMOKE_ORIGINS=http://localhost{self.browser_origin}\n")
+
+    def control(self, path: str, body=None, *, method=None):
         headers = {
             "X-Emulator-Token": self.credentials["MAX_EMULATOR_MANAGEMENT_TOKEN"]
         }
@@ -79,8 +109,11 @@ class S2BackendSmoke(ComposeSmoke):
         else:
             data = json.dumps(body).encode() if body is not None else None
             headers["Content-Type"] = "application/json"
-        request = urllib.request.Request(  # noqa: S310 - url() enforces loopback HTTP
-            self.emulator_url + "/__test__" + path, data=data, headers=headers
+        request = urllib.request.Request(  # noqa: S310 - Compose loopback address and fixed API paths
+            self.emulator_url + "/__test__" + path,
+            data=data,
+            headers=headers,
+            method=method,
         )
         with self.http.open(request, timeout=10) as response:
             return json.load(response)
@@ -89,7 +122,7 @@ class S2BackendSmoke(ComposeSmoke):
         headers = {"Origin": "http://localhost", "Content-Type": "application/json"}
         if csrf:
             headers["X-CSRF-Token"] = csrf
-        request = urllib.request.Request(  # noqa: S310 - url() enforces loopback HTTP
+        request = urllib.request.Request(  # noqa: S310 - Compose loopback address and fixed API paths
             self.panel_url + "/api" + path,
             data=json.dumps(body).encode() if body is not None else None,
             headers=headers,
@@ -121,7 +154,7 @@ class S2BackendSmoke(ComposeSmoke):
         raise SmokeError("Timed out: " + description)
 
     def send(self, **message):
-        self.control(
+        return self.control(
             "/events",
             {"events": [{"type": "message_created", "user_id": 2001, **message}]},
         )
@@ -130,23 +163,7 @@ class S2BackendSmoke(ComposeSmoke):
         from backend.media_results import load_validators, validate_result
         from backend.quarantine import object_client
 
-        logging.getLogger("pika").setLevel(logging.CRITICAL)
-        address = self.url("rabbitmq", "5672").removeprefix("http://")
-        host, port = address.split(":")
-        connection = pika.BlockingConnection(
-            pika.ConnectionParameters(
-                host=host,
-                port=int(port),
-                virtual_host="pipeline",
-                credentials=pika.PlainCredentials(
-                    "pipeline-media",
-                    self.credentials["RABBITMQ_PIPELINE_MEDIA_PASSWORD"],
-                ),
-                socket_timeout=5,
-                stack_timeout=10,
-                blocked_connection_timeout=5,
-            )
-        )
+        connection = self.media_connection()
         client = object_client(
             self.url("minio", "9000"),
             "pipeline-media",
@@ -249,9 +266,21 @@ class S2BackendSmoke(ComposeSmoke):
             "Mock Compose: separated credentials, enforced shared Redis, no real MAX token"
         )
         print("Building Backend, S2 emulator and storage images", flush=True)
-        self.run(
-            "build", "backend", "max-emulator", "minio", "storage-init", timeout=900
-        )
+        images = ["backend", "max-emulator", "minio", "storage-init"]
+        if self.media_worker:
+            images.append("media-worker")
+            worker = config["media-worker"]
+            require(
+                set(worker["environment"])
+                == {"MEDIA_STORAGE_PASSWORD", "MEDIA_BROKER_PASSWORD"}
+                and set(worker["networks"]) == {"processing"}
+                and worker["read_only"]
+                and worker["user"] == "10001:10001",
+                "Media worker must use its own roles on the isolated network",
+            )
+        if self.browser:
+            images.append("moderator-ui")
+        self.run("build", *images, timeout=900)
         print("Starting isolated S2 Backend processes", flush=True)
         self.run(
             "up", "--no-build", "-d", "--wait", "--wait-timeout", "180", timeout=240
@@ -275,6 +304,13 @@ class S2BackendSmoke(ComposeSmoke):
         )
         self.write_environment(str(UUID(campaign.removeprefix("BACKEND_CAMPAIGN_ID="))))
         self.run("up", "--no-build", "-d", "--no-deps", "bot")
+        if self.browser:
+            self.browser_origin = "," + self.url("moderator-ui", "8080")
+            self.write_environment(
+                str(UUID(campaign.removeprefix("BACKEND_CAMPAIGN_ID=")))
+            )
+            self.run("up", "--no-build", "-d", "--no-deps", "--wait", "backend")
+            self.panel_url = self.url("backend", "8000")
         self.run(
             "exec",
             "-T",
@@ -286,6 +322,18 @@ class S2BackendSmoke(ComposeSmoke):
             "--password-stdin",
             input_text=self.credentials["PANEL_PASSWORD"] + "\n",
         )
+        if self.media_worker and self.browser:
+            from s2_scenarios import Stack
+
+            asyncio.run(Stack(self).execute(self.report))
+        else:
+            self.approve()
+            if self.media_worker:
+                self.check_restart_before_ack()
+                self.duplicate()
+                self.corrupt()
+
+    def approve(self):
         self.control("/users", {"user_id": 2001})
         self.control("/channels", {"chat_id": -2001, "title": "Synthetic S2 channel"})
         file = self.control(
@@ -301,7 +349,10 @@ class S2BackendSmoke(ComposeSmoke):
         )
         self.send(text="/agree demo-v1")
         self.until(lambda: self.sql("SELECT count(*) FROM consents") == 1, "consent")
-        self.send(file_id=file["file_id"])
+        self.valid_file = file["file_id"]
+        self.original_event = self.send(file_id=self.valid_file)["events"][0][
+            "event_id"
+        ]
         self.until(
             lambda: (
                 self.sql(
@@ -314,7 +365,7 @@ class S2BackendSmoke(ComposeSmoke):
         self.passed(
             "Container bot/notifier: consent; Fetcher: original in MinIO; dispatcher: confirmed media task"
         )
-        submission_id = self.golden_media()
+        submission_id = "" if self.media_worker else self.golden_media()
         self.until(
             lambda: (
                 self.sql(
@@ -324,6 +375,14 @@ class S2BackendSmoke(ComposeSmoke):
             ),
             "review state",
         )
+        if self.media_worker:
+            submission_id = str(
+                UUID(
+                    self.sql(
+                        "SELECT to_json(id) FROM submissions WHERE status='review_required'"
+                    )
+                )
+            )
         self.panel_request(f"/submissions/{submission_id}/preview", expected=401)
         login = self.panel_request(
             "/auth/login",
@@ -332,22 +391,43 @@ class S2BackendSmoke(ComposeSmoke):
                 "password": self.credentials["PANEL_PASSWORD"],
             },
         )
+        self.csrf = login["csrf_token"]
         detail = self.panel_request(f"/submissions/{submission_id}")
-        require(
-            self.panel_request(f"/submissions/{submission_id}/preview")
-            == (FIXTURES / "sanitized.jpg").read_bytes(),
-            "API preview bytes mismatch",
-        )
+        preview = self.panel_request(f"/submissions/{submission_id}/preview")
+        if self.media_worker:
+            require(
+                preview.startswith(b"\xff\xd8\xff") and preview.endswith(b"\xff\xd9"),
+                "Preview is not JPEG",
+            )
+            require(
+                preview != (FIXTURES / "original.png").read_bytes(),
+                "Original reached the preview",
+            )
+        else:
+            require(
+                preview == (FIXTURES / "sanitized.jpg").read_bytes(),
+                "API preview bytes mismatch",
+            )
         self.panel_request(
             f"/submissions/{submission_id}/decision",
             {"decision": "approve", "version": detail["version"]},
             expected=403,
         )
         decision = {"decision": "approve", "version": detail["version"]}
-        result = self.panel_request(
-            f"/submissions/{submission_id}/decision", decision, csrf=login["csrf_token"]
-        )
-        require(result["status"] == "approved", "Approval failed")
+        if self.browser:
+            api_url = self.panel_url
+            self.panel_url = self.browser_origin.removeprefix(",")
+            try:
+                self.browser_acceptance("sprint_two.cjs")
+            finally:
+                self.panel_url = api_url
+        else:
+            result = self.panel_request(
+                f"/submissions/{submission_id}/decision",
+                decision,
+                csrf=login["csrf_token"],
+            )
+            require(result["status"] == "approved", "Approval failed")
         conflict = self.panel_request(
             f"/submissions/{submission_id}/decision",
             decision,
@@ -355,8 +435,11 @@ class S2BackendSmoke(ComposeSmoke):
             expected=409,
         )
         require(conflict["code"] == "version_conflict", "Conflict code mismatch")
+        source = (
+            "real media-worker" if self.media_worker else "duplicate-safe golden result"
+        )
         self.passed(
-            "Container result consumer: duplicate-safe golden result; HTTP API: protected JPEG, CSRF, approval and version conflict"
+            f"Container result consumer: {source}; HTTP API: protected JPEG, CSRF, approval and version conflict"
         )
         history = self.until(
             lambda: self.control("/channels/-2001/messages")["messages"],
@@ -374,8 +457,7 @@ class S2BackendSmoke(ComposeSmoke):
             history[0]["body"]["attachments"][0]["payload"]["url"],
         )
         require(
-            published
-            == hashlib.sha256((FIXTURES / "sanitized.jpg").read_bytes()).hexdigest(),
+            published == hashlib.sha256(preview).hexdigest(),
             "Published bytes are not the sanitized JPEG",
         )
         self.until(
@@ -429,14 +511,271 @@ class S2BackendSmoke(ComposeSmoke):
             "Container Publisher/decision notifier: one JPEG post and one notification; restart retains completed operations"
         )
 
+    def media_connection(self):
+        logging.getLogger("pika").setLevel(logging.CRITICAL)
+        address = self.url("rabbitmq", "5672").removeprefix("http://")
+        host, port = address.split(":")
+        return pika.BlockingConnection(
+            pika.ConnectionParameters(
+                host=host,
+                port=int(port),
+                virtual_host="pipeline",
+                credentials=pika.PlainCredentials(
+                    "pipeline-media",
+                    self.credentials["RABBITMQ_PIPELINE_MEDIA_PASSWORD"],
+                ),
+                socket_timeout=5,
+                stack_timeout=10,
+                blocked_connection_timeout=5,
+            )
+        )
+
+    def replay_result(self):
+        before = self.state()
+        self.run("stop", "media-results")
+        self.until(
+            lambda: self.queue_counts().get("backend.results.1") == (0, 0),
+            "empty results queue",
+        )
+        connection = self.media_connection()
+        try:
+            channel = connection.channel()
+            channel.confirm_delivery()
+            channel.basic_publish(
+                exchange="vision.results",
+                routing_key="media.completed",
+                body=json.dumps(self.saved_result).encode(),
+                properties=pika.BasicProperties(
+                    delivery_mode=2,
+                    message_id=self.saved_result["event_id"],
+                    content_type="application/json",
+                ),
+                mandatory=True,
+            )
+        finally:
+            connection.close()
+        self.until(
+            lambda: self.queue_counts().get("backend.results.1") == (1, 0),
+            "saved result queued",
+        )
+        self.run("up", "--no-build", "-d", "--no-deps", "media-results")
+        self.until(
+            lambda: self.queue_counts().get("backend.results.1") == (0, 0),
+            "saved result consumed",
+        )
+        after = self.state()
+        require(
+            before["submissions"] == after["submissions"]
+            and before["audit"] == after["audit"],
+            "Repeated result modified submission or audit",
+        )
+        require(
+            self.sql(
+                "SELECT count(*) FROM processed_events WHERE consumer='media-results'"
+            )
+            == 1,
+            "Repeated result created another event",
+        )
+        self.passed("Saved media result consumed once without another domain change")
+
+    def queue_counts(self):
+        rows = self.run(
+            "exec",
+            "-T",
+            "rabbitmq",
+            "rabbitmqctl",
+            "-q",
+            "list_queues",
+            "-p",
+            "pipeline",
+            "name",
+            "messages_ready",
+            "messages_unacknowledged",
+            timeout=15,
+        )
+        return {
+            fields[0]: (int(fields[1]), int(fields[2]))
+            for row in rows.splitlines()
+            if len(fields := row.split()) == 3
+            and fields[1].isdigit()
+            and fields[2].isdigit()
+        }
+
+    def check_restart_before_ack(self):
+        self.run("stop", "media-worker")
+        require(
+            self.sql(
+                "WITH replay AS (UPDATE media_outbox SET published_at=NULL RETURNING id) "
+                "SELECT count(*) FROM replay"
+            )
+            == 1,
+            "Expected one media task to replay",
+        )
+        self.until(
+            lambda: self.queue_counts().get("media.tasks.1") == (1, 0),
+            "replayed task on media queue",
+        )
+        code = dedent("""
+            import os
+            import sys
+            sys.path.insert(0, "/app/apps/media-worker")
+            import worker
+
+            publish = worker.publish
+
+            def stop_after_confirm(channel, exchange, key, body, message_id=None):
+                publish(channel, exchange, key, body, message_id)
+                if key == "media.completed":
+                    import json
+                    print("Confirmed result before stopping worker", flush=True)
+                    print(json.dumps(body),flush=True)
+                    os._exit(73)
+
+            worker.publish = stop_after_confirm
+            worker.main()
+        """)
+        output = self.run(
+            "run",
+            "--rm",
+            "--no-deps",
+            "-T",
+            "media-worker",
+            "python",
+            "-c",
+            code,
+            check=False,
+            timeout=60,
+        )
+        require(
+            "Confirmed result before stopping worker" in output,
+            "Worker did not reach confirm",
+        )
+        self.until(
+            lambda: self.queue_counts().get("media.tasks.1") == (1, 0),
+            "RabbitMQ returned delivery after worker stopped before ACK",
+        )
+        self.saved_result = json.loads(output.splitlines()[-1])
+        self.run("up", "--no-build", "-d", "--no-deps", "media-worker")
+
+        def settled():
+            counts = self.queue_counts()
+            return all(
+                counts.get(queue) == (0, 0)
+                for queue in ("media.tasks.1", "backend.results.1")
+            )
+
+        self.until(settled, "redelivered media task and duplicate result consumed")
+        require(
+            self.sql(
+                "SELECT count(*) FROM processed_events WHERE consumer='media-results'"
+            )
+            == 1
+            and self.sql(
+                "SELECT count(*) FROM audit_events WHERE reason_code='MEDIA_COMPLETED'"
+            )
+            == 1,
+            "Media restart reapplied the result",
+        )
+        self.passed(
+            "Real media-worker: RabbitMQ redelivery after confirm and before ACK"
+        )
+
+    def duplicate(self):
+        self.send(file_id=self.valid_file)
+        self.until(
+            lambda: (
+                self.sql(
+                    "SELECT count(*) FROM audit_events WHERE reason_code='DUPLICATE'"
+                )
+                == 1
+            ),
+            "duplicate",
+        )
+        require(
+            self.sql("SELECT count(*) FROM media_outbox") == 1,
+            "Duplicate reached Media",
+        )
+
+    def corrupt(self):
+        malformed = self.control("/files?name=broken.png", b"\x89PNG\r\n\x1a\n")
+        self.send(file_id=malformed["file_id"])
+        self.until(
+            lambda: (
+                self.sql(
+                    "SELECT count(DISTINCT reason_code) FROM audit_events "
+                    "WHERE reason_code IN ('DUPLICATE', 'CORRUPTED_IMAGE')"
+                )
+                == 2
+            ),
+            "duplicate and corrupt photo rejection",
+        )
+        require(
+            self.sql("SELECT count(*) FROM publication_operations") == 1
+            and self.sql("SELECT count(*) FROM media_outbox") == 2,
+            "Rejected submission entered publication or duplicate reached Media",
+        )
+        require(
+            len(self.control("/channels/-2001/messages")["messages"]) == 1,
+            "Rejected photo created a post",
+        )
+        self.passed(
+            "Real media-worker: corrupt PNG rejected; duplicate stopped by Fetcher"
+        )
+
+    def browser_rejection(self):
+        image = self.control(
+            "/files?name=second.jpg", (FIXTURES / "sanitized.jpg").read_bytes()
+        )
+        self.send(file_id=image["file_id"])
+        self.until(
+            lambda: (
+                self.sql(
+                    "SELECT count(*) FROM submissions WHERE status='review_required'"
+                )
+                == 1
+            ),
+            "second real preview for manual rejection",
+        )
+        self.panel_url = self.browser_origin.removeprefix(",")
+        self.browser_acceptance("sprint_two.cjs", "--reject")
+        self.until(
+            lambda: (
+                self.sql(
+                    "SELECT count(*) FROM audit_events WHERE reason_code='MODERATOR_REJECTED_OTHER'"
+                )
+                == 1
+            ),
+            "manual rejection",
+        )
+        require(
+            self.sql("SELECT count(*) FROM publication_operations") == 1,
+            "Manually rejected photo created a publication",
+        )
+        self.passed(
+            "Chromium: manual rejection with internal comment through real media-worker"
+        )
+
 
 def main():
-    sys.path.insert(0, str(ROOT / "apps/backend"))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--media-worker", action="store_true")
+    parser.add_argument("--browser", action="store_true")
+    args = parser.parse_args()
+    sys.path[:0] = [
+        str(ROOT),
+        str(ROOT / "apps/backend"),
+        str(ROOT / "apps/max-emulator"),
+    ]
     signal.signal(signal.SIGTERM, interrupted)
     work_root = ROOT / "tmp/s2-backend-smoke"
     work_root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="work-", dir=work_root) as work:
-        smoke = S2BackendSmoke(Path(work), work_root)
+        smoke = S2BackendSmoke(
+            Path(work),
+            work_root,
+            media_worker=args.media_worker,
+            browser=args.browser,
+        )
         error = ""
         try:
             smoke.execute()
@@ -463,14 +802,23 @@ def main():
                 f"{smoke.project}-{component}:smoke"
                 for component in ("backend", "max-emulator", "minio", "storage-init")
             ]
-            subprocess.run(  # noqa: S603 - only generated test image names
+            if args.media_worker:
+                images.append(f"{smoke.project}-media-worker:smoke")
+            if args.browser:
+                images.append(f"{smoke.project}-panel:smoke")
+            subprocess.run(  # noqa: S603 - fixed Docker command and disposable image names
                 [smoke.command[0], "image", "rm", *images],
                 check=False,
                 capture_output=True,
             )
             (smoke.artifacts / "result.json").write_text(
                 json.dumps(
-                    {"project": smoke.project, "checks": smoke.checks, "error": error},
+                    {
+                        "project": smoke.project,
+                        "checks": smoke.checks,
+                        "scenarios": smoke.report,
+                        "error": error,
+                    },
                     indent=2,
                 )
                 + "\n"

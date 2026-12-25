@@ -102,6 +102,7 @@ def test_only_infra_exposes_loopback_ports(monkeypatch):
     local_stack.compose("up")
     local_stack.compose("up", publish=True)
     assert calls[0][1] is None
+    assert "media" in calls[0][0] and "frontend" in calls[0][0]
     ports = json.loads(calls[1][1])["services"]
     assert ports.keys() == local_stack.INFRA.keys()
     for service in ports.values():
@@ -156,6 +157,7 @@ def test_start_orders_initialization_and_shares_generation(checkout, monkeypatch
     local_stack.start_stack()
     commands = [args[0] for args, _ in calls]
     assert commands.index("stop") < commands.index("up")
+    assert any(args[0] == "build" and "media-worker" in args for args, _ in calls)
     assert ("stop", *local_stack.CONSUMERS) in [args for args, _ in calls]
     provision = next(i for i, (args, _) in enumerate(calls) if "gc-db-init" in args)
     assert (
@@ -238,6 +240,8 @@ def test_compose_separates_mock_and_polling(checkout):
         str(checkout / ".env"),
         "-f",
         "compose.yaml",
+        "--profile",
+        "media",
     ]
 
     def render():
@@ -250,7 +254,9 @@ def test_compose_separates_mock_and_polling(checkout):
         )
 
     mock = json.loads(render().stdout)["services"]
+    assert "media-worker" in local_stack.CONSUMERS
     assert set(local_stack.CONSUMERS) <= mock.keys()
+    assert set(mock["media-worker"]["networks"]) == {"processing"}
     assert mock["quarantine-gc"]["command"][-1] == "dry-run"
     assert mock["publisher"]["environment"]["BACKEND_PUBLICATION_CHAT_ID"] == "-2001"
     assert env["MAX_BOT_TOKEN"] not in json.dumps(mock)

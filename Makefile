@@ -1,10 +1,11 @@
 PYTHON ?= python3
 .DEFAULT_GOAL := help
 
-.PHONY: help env up infra down restart logs clean test
+.PHONY: help env up infra down restart logs clean test smoke
 
 help:
-	@echo "make up       — локальный стенд с эмулятором и панелью"
+	@echo "make smoke    — одноразовая проверка S2 с Chromium и media-worker"
+	@echo "make up       — локальный стенд с эмулятором, media-worker и панелью"
 	@echo "make infra    — только PostgreSQL, RabbitMQ, MinIO и Redis"
 	@echo "make env      — дополнить .env без запуска Docker"
 	@echo "make test     — тесты Python через uv"
@@ -24,4 +25,7 @@ clean:
 	@$(PYTHON) infra/scripts/local_stack.py clean --confirm
 
 test:
-	uv run --locked pytest tests
+	uv run --locked --group media pytest tests
+
+smoke:
+	uv run --locked --group media python infra/scripts/smoke_s2_backend.py --browser --media-worker

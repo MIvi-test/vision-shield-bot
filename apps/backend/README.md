@@ -74,12 +74,12 @@ direct-режим запрещён: используйте broker и notifier. �
 [результате интеграции](../../docs/results/s2-backend-emulator.md).
 Fetcher, publisher и notifier решений поддерживают `MAX_MODE=mock` с единственным
 разрешённым origin из `MAX_API_BASE_URL`. В `polling` остаются обязательными
-HTTPS allowlist и публичные IP. Это проверка адаптера с golden media result;
-полная приёмка с настоящим media-worker ещё требуется. MinIO и RabbitMQ
-проверены в отдельных интеграционных и контейнерном прогонах.
+HTTPS allowlist и публичные IP. Для mock достаточно `make up`.
+Превью в API и media-worker включены автоматически.
 
-Для mock достаточно `make up`. Превью в API включено автоматически.
-[Контейнерная проверка](../../docs/results/s2-backend-compose.md) использует отдельные тома.
+[Контейнерная проверка адаптера](../../docs/results/s2-backend-compose.md)
+использует готовый результат обработки. [Полный прогон S2-10](../../docs/results/s2-10-compose.md)
+через `make smoke` запускает media-worker и проверяет решения в Chromium.
 
 ## Отдельный стенд с настоящим MAX
 

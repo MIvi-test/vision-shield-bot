@@ -4,11 +4,12 @@ import asyncio
 import operator
 import time
 from contextlib import AsyncExitStack
+from typing import Protocol
 from uuid import uuid4
 
 import httpx
 
-from .emulator import Emulator, Violation, local_emulator, validate_state
+from .emulator import Violation, local_emulator, validate_state
 from .loader import Invalid, Plan
 
 COMPARE = {
@@ -19,6 +20,12 @@ COMPARE = {
     "lt": operator.lt,
     "lte": operator.le,
 }
+
+
+class Adapter(Protocol):
+    async def action(self, step: dict, label: str, record: dict): ...
+    async def observe(self, key: str) -> int: ...
+    async def check_history(self, record: dict): ...
 
 
 class Finished(Exception):
@@ -36,7 +43,7 @@ def failure(exc: Exception) -> tuple[int, str]:
     return 3, type(exc).__name__
 
 
-async def predicate(adapter: Emulator, condition: dict, record: dict) -> bool:
+async def predicate(adapter: Adapter, condition: dict, record: dict) -> bool:
     actual = await adapter.observe(condition["observation"])
     record.update(condition, actual=actual)
     return COMPARE[condition["op"]](actual, condition["value"])
@@ -59,7 +66,7 @@ async def parallel(adapter, step, path, record):
 
 
 async def step_once(
-    adapter: Emulator, step: dict, path: str, record: dict, boundary=True
+    adapter: Adapter, step: dict, path: str, record: dict, boundary=True
 ):
     kind = step.get("action") or next(
         k for k in ("parallel", "wait_for", "finish_if") if k in step
@@ -96,7 +103,7 @@ async def step_once(
         record["elapsed_ms"] = round((time.monotonic() - started) * 1000)
 
 
-async def execute(adapter: Emulator, scenario: dict, report: dict):
+async def execute(adapter: Adapter, scenario: dict, report: dict):
     for i, step in enumerate(scenario["steps"], 1):
         record = {}
         report["steps"].append(record)

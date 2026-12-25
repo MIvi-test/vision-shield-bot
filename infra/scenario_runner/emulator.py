@@ -121,8 +121,13 @@ class Emulator:
             mode="json"
         )
 
-    async def checkpoint(self) -> dict:
+    async def counters(self) -> dict:
+        # The generation identifies this server even before the first event.
         state = await self.api("/state")
+        return {key: value for key, value in state.items() if key != "history_id"}
+
+    async def checkpoint(self) -> dict:
+        state = await self.counters()
         users = (await self.api("/users"))["users"]
         channels = (await self.api("/channels"))["channels"]
         files = (await self.api("/files"))["files"]
@@ -152,7 +157,7 @@ class Emulator:
     async def restore(self, snapshot: dict):
         validate_state(self.plan, snapshot)
         if (
-            any((await self.api("/state")).values())
+            any((await self.counters()).values())
             or not await self.default_configuration()
         ):
             raise Violation("Для восстановления нужен чистый эмулятор")
