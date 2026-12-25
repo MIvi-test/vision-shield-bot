@@ -61,8 +61,12 @@ make up
 ## Документация
 
 Развитие тестового MAX-стенда описано в [плане S2-12–S2-17](docs/max-emulator-plan.md).
-[Заготовки сценариев](tests/scenarios/max/README.md) включают ручной путь
-для S2-10, управляемые отказы и каталог тестовых файлов.
+[Scenario Runner](tests/scenarios/max/README.md) запускает автономные
+YAML-сценарии публикации, повтора событий и потери ответа без Docker.
+
+```bash
+uv run --locked python -m infra.scenario_runner run tests/scenarios/max/regression
+```
 
 - [Архитектура](docs/ARCHITECTURE.md) и [план задач](docs/sprints.md).
 - [Запуск и эксплуатация](docs/operations.md).

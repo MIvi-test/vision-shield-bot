@@ -146,5 +146,5 @@ python3 infra/scripts/smoke_moderator_ui.py
 кеширование, заголовки, передачу API/webhook-запросов и конфигурацию HTTPS.
 Свои контейнеры, сеть и теги образов удаляет после проверки; кеш сборки остаётся.
 
-Архитектура и границы компонентов — [docs/ARCHITECTURE.md](../../../docs/ARCHITECTURE.md).
-Контракт API панели — [packages/contracts/api/openapi.yaml](../../../packages/contracts/api/openapi.yaml).
+Архитектура и границы компонентов — [docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md).
+Контракт API панели — [packages/contracts/api/openapi.yaml](../../packages/contracts/api/openapi.yaml).
