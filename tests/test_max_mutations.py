@@ -1,4 +1,4 @@
-"""CT-04..09. Verify each edit on the wire and separately with maxapi 1.2.3."""
+"""CT-04..09. Verify each edit on the wire and separately with the installed maxapi."""
 
 import json
 

@@ -7,7 +7,7 @@ from typing import Protocol
 
 import httpx
 
-from max_contracts.registry import SDK, Contract
+from max_contracts.registry import RECORDED_SDK, Contract
 
 FIXTURES = Path(__file__).resolve().parents[2] / "packages/contracts/max/fixtures"
 
@@ -30,7 +30,10 @@ class RecordedSource:
 
     def read(self, case: Contract) -> Sample:
         data = json.loads((self.directory / f"{case.fixture}.json").read_text())
-        if data["provenance"]["sdk"] != SDK or not data["provenance"]["anonymized"]:
+        if (
+            data["provenance"]["sdk"] != RECORDED_SDK
+            or not data["provenance"]["anonymized"]
+        ):
             raise ValueError(f"{case.fixture}: invalid recording metadata")
         request = data["request"]
         return Sample(request["method"], request["path"], data["status"], data["body"])

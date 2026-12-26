@@ -1,6 +1,6 @@
 # Эмулятор MAX для локального стенда
 
-Локальный HTTP-сервис для MAX-адаптера Backend на `maxapi 1.2.3`.
+Локальный HTTP-сервис для MAX-адаптера Backend на `maxapi 1.2.5`.
 Стенд поддерживает polling, загрузку из SDK, каналы, права, публикацию
 и callback. Тестовые клиенты управляют входящими файлами и доставкой событий.
 Форматы основаны на [записях S1-04](../../packages/contracts/max/README.md).
@@ -274,7 +274,7 @@ uv run --locked pytest tests/test_max_contract*.py tests/test_max_mutations.py
 описаны [наблюдения и границы приёмки](../../docs/results/s2-14-max-emulator-faults.md).
 
 [S2-16](../../docs/results/s2-16-max-contracts.md) сверяет ответы эмулятора
-с 22 записями MAX и проверяет реакцию `maxapi 1.2.3` на
+с 22 записями MAX и проверяет реакцию `maxapi 1.2.5` на
 [мутации JSON](FAULTS.md#мутации-ответов-s2-16). Для этих тестов достаточно
 локального эмулятора. При чтении поста канала возвращается `stat.views`,
 в polling и callback статистика опускается.

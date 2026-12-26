@@ -2,7 +2,8 @@
 
 from dataclasses import dataclass, field
 
-SDK = "maxapi 1.2.3"
+RECORDED_SDK = "maxapi 1.2.3"
+SDK = "maxapi 1.2.5"
 
 
 @dataclass(frozen=True)

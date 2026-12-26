@@ -544,7 +544,7 @@ class ComposeSmoke:
             str(ROOT / "infra/browser") + ":/test:ro",
             "-v",
             str(self.artifacts) + ":/artifacts",
-            "mcr.microsoft.com/playwright:v1.58.2-noble@sha256:6446946a1d9fd62d9ae501312a2d76a43ee688542b21622056a372959b65d63d",
+            "mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199",
             "sh",
             "-c",
             'cp -r /test /tmp/browser && cd /tmp/browser && npm ci --no-audit --no-fund && node "$@"',
