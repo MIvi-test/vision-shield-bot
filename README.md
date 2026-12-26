@@ -43,6 +43,7 @@ make up
 | `make up` | Запускает локальный стенд с панелью и эмулятором |
 | `make infra` | Оставляет только PostgreSQL, RabbitMQ, MinIO и Redis для запуска приложений на хосте |
 | `make smoke` | [Сквозная проверка S2](docs/results/s2-10-compose.md) с Chromium на чистом стенде |
+| `make smoke-extended` | Девять сценариев S2 и проверка повторов, переполнения и восстановления RabbitMQ |
 | `make test` | Запускает локальные Python-тесты через uv |
 | `make env` | Дополняет `.env` без запуска Docker |
 | `make logs` | Показывает последние записи и следит за логами |
@@ -50,7 +51,7 @@ make up
 | `make restart` | Пересоздаёт стенд с новой историей эмулятора |
 | `make clean` | Показывает, как явно подтвердить удаление томов |
 
-Для `make smoke` и `make test` нужны uv и Python 3.14. Интеграции с PostgreSQL используют
+Для `make smoke`, `make smoke-extended` и `make test` нужны uv и Python 3.14. Интеграции с PostgreSQL используют
 экспортированный `BACKEND_TEST_DATABASE_URL`, с Redis — `BACKEND_TEST_REDIS_URL`.
 Без соответствующего адреса эти проверки пропускаются.
 Порты инфраструктуры, настройки и порядок перезапуска описаны в

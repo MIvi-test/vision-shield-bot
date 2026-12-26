@@ -1,9 +1,10 @@
 PYTHON ?= python3
 .DEFAULT_GOAL := help
 
-.PHONY: help env up infra down restart logs clean test smoke
+.PHONY: help env up infra down restart logs clean test smoke smoke-extended
 
 help:
+	@echo "make smoke-extended — S2 с исчерпанием повторов и переполнением RabbitMQ"
 	@echo "make smoke    — одноразовая проверка S2 с Chromium и media-worker"
 	@echo "make up       — локальный стенд с эмулятором, media-worker и панелью"
 	@echo "make infra    — только PostgreSQL, RabbitMQ, MinIO и Redis"
@@ -27,5 +28,5 @@ clean:
 test:
 	uv run --locked --group media pytest tests
 
-smoke:
-	uv run --locked --group media python infra/scripts/smoke_s2_backend.py --browser --media-worker
+smoke smoke-extended:
+	uv run --locked --group media python infra/scripts/smoke_s2_backend.py --browser --media-worker $(if $(filter smoke-extended,$@),--broker-faults)

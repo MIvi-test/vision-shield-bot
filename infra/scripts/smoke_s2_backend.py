@@ -243,7 +243,7 @@ class S2BackendSmoke(ComposeSmoke):
         method, properties, body = channel.basic_get("media.tasks.1", auto_ack=False)
         return (method, properties, body) if method is not None else None
 
-    def execute(self):
+    def execute(self, *, broker_faults=False):
         print(f"Project: {self.project}\nArtifacts: {self.artifacts}", flush=True)
         config = json.loads(self.run("config", "--format", "json"))["services"]
         for name in PROCESSES:
@@ -311,21 +311,24 @@ class S2BackendSmoke(ComposeSmoke):
             )
             self.run("up", "--no-build", "-d", "--no-deps", "--wait", "backend")
             self.panel_url = self.url("backend", "8000")
-        self.run(
-            "exec",
-            "-T",
-            "backend",
-            "python",
-            "apps/backend/create_account.py",
-            "--username",
-            "s2-moderator",
-            "--password-stdin",
-            input_text=self.credentials["PANEL_PASSWORD"] + "\n",
-        )
+        for role in ("moderator", "organizer"):
+            self.run(
+                "exec",
+                "-T",
+                "backend",
+                "python",
+                "apps/backend/create_account.py",
+                "--username",
+                f"s2-{role}",
+                "--role",
+                role,
+                "--password-stdin",
+                input_text=self.credentials["PANEL_PASSWORD"] + "\n",
+            )
         if self.media_worker and self.browser:
             from s2_scenarios import Stack
 
-            asyncio.run(Stack(self).execute(self.report))
+            asyncio.run(Stack(self, broker_faults=broker_faults).execute(self.report))
         else:
             self.approve()
             if self.media_worker:
@@ -384,6 +387,17 @@ class S2BackendSmoke(ComposeSmoke):
                 )
             )
         self.panel_request(f"/submissions/{submission_id}/preview", expected=401)
+        self.panel_request(
+            "/auth/login",
+            {
+                "username": "s2-organizer",
+                "password": self.credentials["PANEL_PASSWORD"],
+            },
+        )
+        denied = self.panel_request(
+            f"/submissions/{submission_id}/preview", expected=403
+        )
+        require(denied["code"] == "forbidden", "Organizer preview access not denied")
         login = self.panel_request(
             "/auth/login",
             {
@@ -530,6 +544,19 @@ class S2BackendSmoke(ComposeSmoke):
             )
         )
 
+    def publish_saved_result(self, channel):
+        channel.basic_publish(
+            exchange="vision.results",
+            routing_key="media.completed",
+            body=json.dumps(self.saved_result).encode(),
+            properties=pika.BasicProperties(
+                delivery_mode=2,
+                message_id=self.saved_result["event_id"],
+                content_type="application/json",
+            ),
+            mandatory=True,
+        )
+
     def replay_result(self):
         before = self.state()
         self.run("stop", "media-results")
@@ -541,17 +568,7 @@ class S2BackendSmoke(ComposeSmoke):
         try:
             channel = connection.channel()
             channel.confirm_delivery()
-            channel.basic_publish(
-                exchange="vision.results",
-                routing_key="media.completed",
-                body=json.dumps(self.saved_result).encode(),
-                properties=pika.BasicProperties(
-                    delivery_mode=2,
-                    message_id=self.saved_result["event_id"],
-                    content_type="application/json",
-                ),
-                mandatory=True,
-            )
+            self.publish_saved_result(channel)
         finally:
             connection.close()
         self.until(
@@ -573,7 +590,7 @@ class S2BackendSmoke(ComposeSmoke):
             self.sql(
                 "SELECT count(*) FROM processed_events WHERE consumer='media-results'"
             )
-            == 1,
+            == 2,
             "Repeated result created another event",
         )
         self.passed("Saved media result consumed once without another domain change")
@@ -603,17 +620,15 @@ class S2BackendSmoke(ComposeSmoke):
 
     def check_restart_before_ack(self):
         self.run("stop", "media-worker")
-        require(
-            self.sql(
-                "WITH replay AS (UPDATE media_outbox SET published_at=NULL RETURNING id) "
-                "SELECT count(*) FROM replay"
-            )
-            == 1,
-            "Expected one media task to replay",
-        )
+        # First delivery of a new upload, with no writes to the Backend outbox.
+        self.review_bytes = (FIXTURES / "sanitized.jpg").read_bytes()
+        self.review_file = self.control("/files?name=second.jpg", self.review_bytes)[
+            "file_id"
+        ]
+        self.send(file_id=self.review_file)
         self.until(
             lambda: self.queue_counts().get("media.tasks.1") == (1, 0),
-            "replayed task on media queue",
+            "first delivery of the second photo",
         )
         code = dedent("""
             import os
@@ -655,6 +670,14 @@ class S2BackendSmoke(ComposeSmoke):
             "RabbitMQ returned delivery after worker stopped before ACK",
         )
         self.saved_result = json.loads(output.splitlines()[-1])
+        self.review_id = str(UUID(self.saved_result["submission_id"]))
+        self.until(
+            lambda: (
+                self.panel_request(f"/submissions/{self.review_id}")["status"]
+                == "review_required"
+            ),
+            "confirmed result applied before redelivery",
+        )
         self.run("up", "--no-build", "-d", "--no-deps", "media-worker")
 
         def settled():
@@ -669,11 +692,11 @@ class S2BackendSmoke(ComposeSmoke):
             self.sql(
                 "SELECT count(*) FROM processed_events WHERE consumer='media-results'"
             )
-            == 1
+            == 2
             and self.sql(
                 "SELECT count(*) FROM audit_events WHERE reason_code='MEDIA_COMPLETED'"
             )
-            == 1,
+            == 2,
             "Media restart reapplied the result",
         )
         self.passed(
@@ -681,7 +704,14 @@ class S2BackendSmoke(ComposeSmoke):
         )
 
     def duplicate(self):
-        self.send(file_id=self.valid_file)
+        path = f"/submissions/{self.review_id}"
+        original = self.panel_request(path)
+        require(
+            original["status"] == "review_required", "First upload is not reviewable"
+        )
+        new_file = self.control("/files?name=copy.jpg", self.review_bytes)["file_id"]
+        require(new_file != self.review_file, "Emulator reused a file ID")
+        self.send(file_id=new_file)
         self.until(
             lambda: (
                 self.sql(
@@ -692,9 +722,12 @@ class S2BackendSmoke(ComposeSmoke):
             "duplicate",
         )
         require(
-            self.sql("SELECT count(*) FROM media_outbox") == 1,
+            self.sql("SELECT count(*) FROM media_outbox") == 2,
             "Duplicate reached Media",
         )
+
+        require(self.panel_request(path) == original, "Duplicate changed original")
+        return {"distinct_file_ids": True, "original_reviewable": True}
 
     def corrupt(self):
         malformed = self.control("/files?name=broken.png", b"\x89PNG\r\n\x1a\n")
@@ -709,9 +742,25 @@ class S2BackendSmoke(ComposeSmoke):
             ),
             "duplicate and corrupt photo rejection",
         )
+        submission = UUID(
+            self.sql(
+                "SELECT to_json(submission_id) FROM audit_events WHERE reason_code='CORRUPTED_IMAGE'"
+            )
+        )
+        path = f"/submissions/{submission}"
+        detail = self.panel_request(path)
+        require(detail["status"] == "rejected", "Broken photo was not rejected")
+        self.panel_request(path + "/preview", expected=404)
+        conflict = self.panel_request(
+            path + "/decision",
+            {"decision": "approve", "version": detail["version"]},
+            csrf=self.csrf,
+            expected=409,
+        )
+        require(conflict["code"] == "invalid_state", "Technical refusal was bypassed")
         require(
             self.sql("SELECT count(*) FROM publication_operations") == 1
-            and self.sql("SELECT count(*) FROM media_outbox") == 2,
+            and self.sql("SELECT count(*) FROM media_outbox") == 3,
             "Rejected submission entered publication or duplicate reached Media",
         )
         require(
@@ -723,25 +772,21 @@ class S2BackendSmoke(ComposeSmoke):
         )
 
     def browser_rejection(self):
-        image = self.control(
-            "/files?name=second.jpg", (FIXTURES / "sanitized.jpg").read_bytes()
-        )
-        self.send(file_id=image["file_id"])
-        self.until(
-            lambda: (
-                self.sql(
-                    "SELECT count(*) FROM submissions WHERE status='review_required'"
-                )
-                == 1
-            ),
-            "second real preview for manual rejection",
-        )
+        api_url = self.panel_url
         self.panel_url = self.browser_origin.removeprefix(",")
-        self.browser_acceptance("sprint_two.cjs", "--reject")
+        try:
+            self.browser_acceptance("sprint_two.cjs", "--reject")
+        finally:
+            self.panel_url = api_url
+        require(
+            self.panel_request(f"/submissions/{self.review_id}")["status"]
+            == "rejected",
+            "Original photo was not rejected",
+        )
         self.until(
             lambda: (
                 self.sql(
-                    "SELECT count(*) FROM audit_events WHERE reason_code='MODERATOR_REJECTED_OTHER'"
+                    "SELECT count(*) FROM audit_events WHERE reason_code='MODERATOR_REJECTED_OFF_TOPIC'"
                 )
                 == 1
             ),
@@ -751,16 +796,17 @@ class S2BackendSmoke(ComposeSmoke):
             self.sql("SELECT count(*) FROM publication_operations") == 1,
             "Manually rejected photo created a publication",
         )
-        self.passed(
-            "Chromium: manual rejection with internal comment through real media-worker"
-        )
+        self.passed("Chromium: off-topic rejection through real media-worker")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--media-worker", action="store_true")
     parser.add_argument("--browser", action="store_true")
+    parser.add_argument("--broker-faults", action="store_true")
     args = parser.parse_args()
+    if args.broker_faults and not (args.browser and args.media_worker):
+        parser.error("--broker-faults requires --browser and --media-worker")
     sys.path[:0] = [
         str(ROOT),
         str(ROOT / "apps/backend"),
@@ -778,7 +824,7 @@ def main():
         )
         error = ""
         try:
-            smoke.execute()
+            smoke.execute(broker_faults=args.broker_faults)
         except (Exception, KeyboardInterrupt) as exc:
             error = smoke.redact(f"{type(exc).__name__}: {exc}")
             print("FAILED: " + error, flush=True)

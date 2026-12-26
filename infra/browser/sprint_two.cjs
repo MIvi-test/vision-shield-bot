@@ -34,6 +34,7 @@ const { chromium } = require('playwright')
       assert.equal(await reject.isEnabled(), true)
     }
     if (process.argv.includes('--reject')) {
+      await first.getByLabel('Причина отклонения').selectOption('MODERATOR_REJECTED_OFF_TOPIC')
       await first.getByRole('button', { name: 'Отклонить', exact: true }).click()
       await first.getByText('Решение сохранено.', { exact: true }).waitFor()
       const card = first.getByRole('region', { name: 'Карточка заявки' })

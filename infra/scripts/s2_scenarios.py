@@ -88,6 +88,7 @@ def check_timeout(smoke, phase, csrf):
             csrf=csrf,
         )
         smoke.until(lambda: unknown(smoke, submission), "publication_unknown")
+        smoke.run("restart", "publisher")
         # Observe beyond the server delay, including another publisher poll.
         end = time.monotonic() + 7
         while True:
@@ -102,12 +103,18 @@ def check_timeout(smoke, phase, csrf):
             if time.monotonic() >= end:
                 break
             time.sleep(0.5)
+        require(
+            smoke.run("ps", "--status", "running", "--services", "publisher")
+            == "publisher",
+            "Publisher failed to restart",
+        )
         require(unknown(smoke, submission), "Unknown outcome was overwritten")
         return {
             "phase": phase,
             "posts": posts,
             "requests": requests,
             "observation_s": 7,
+            "publisher_restarted": True,
         }
     finally:
         smoke.control(
@@ -118,7 +125,7 @@ def check_timeout(smoke, phase, csrf):
 class Stack:
     """Only trusted, predefined operations may run Docker or query PostgreSQL."""
 
-    def __init__(self, smoke):
+    def __init__(self, smoke, *, broker_faults=False):
         self.smoke = smoke
         self.actions = {
             "CI-01": smoke.approve,
@@ -132,8 +139,20 @@ class Stack:
             "CI-07": lambda: check_timeout(smoke, "after_effect", smoke.csrf),
         }
 
+        if broker_faults:
+            from s2_broker_faults import check_backpressure, exhaust_retries
+
+            self.actions["STACK-03"] = lambda: exhaust_retries(
+                smoke, test_image("yellow")
+            )
+            self.actions["STACK-04/05"] = lambda: check_backpressure(
+                smoke, test_image("red")
+            )
+
     async def action(self, step, label, record):
-        record["evidence"] = await asyncio.to_thread(self.actions[step["action"]]) or {}
+        name = step["action"]
+        print(f"Running {name}", flush=True)
+        record["evidence"] = await asyncio.to_thread(self.actions[name]) or {}
 
     async def observe(self, key):
         queries = {
@@ -149,7 +168,8 @@ class Stack:
         )
         record["posts"] = len(history["messages"])
         require(
-            record["posts"] == (2 if record["action"] == "CI-07" else 1),
+            record["posts"]
+            == (2 if record["action"] in {"CI-07", "STACK-03", "STACK-04/05"} else 1),
             "Unexpected channel history",
         )
 
