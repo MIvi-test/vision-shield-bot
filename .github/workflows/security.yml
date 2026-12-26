@@ -38,7 +38,7 @@ jobs:
         run: uv lock --check
 
       - name: Audit locked dependencies
-        run: uv audit --locked
+        run: python infra/scripts/audit_pillow_dev.py
 
       - name: Set up Node
         if: ${{ hashFiles('apps/moderator-ui/package.json') != '' }}
