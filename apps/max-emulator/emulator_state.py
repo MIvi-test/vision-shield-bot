@@ -1,6 +1,7 @@
 """Single-process state and atomic transitions for the supported MAX objects."""
 
 import asyncio
+import secrets
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -98,12 +99,14 @@ class State:
         clock: Callable[[], float] = time.monotonic,
         witness_origin: str | None = None,
     ) -> None:
+        self.active_faults = 0
         self.changed = asyncio.Condition()
         self.clock = clock
         self.witness_origin = witness_origin
         self._clear()
 
     def _clear(self) -> None:
+        self.history_id = secrets.token_hex(16)
         self.users: dict[int, int] = {}
         self.channels: dict[int, Channel] = {}
         self.messages: dict[str, Message] = {}
@@ -115,11 +118,16 @@ class State:
         self.sequence = 0
 
     def reset(self) -> None:
-        if self.events.active_polls or self.uploads.receiving or self.fixtures.active:
+        if (
+            self.active_faults
+            or self.events.active_polls
+            or self.uploads.receiving
+            or self.fixtures.active
+        ):
             raise MaxError(
                 409,
                 "emulator.busy",
-                "Stop active polls and file transfers before resetting",
+                "Wait for active requests before resetting",
             )
         self.fixtures.close()
         self._clear()
@@ -127,6 +135,7 @@ class State:
     def summary(self) -> dict:
         self.events.refresh()
         return {
+            "history_id": self.history_id,
             "users": len(self.users),
             "channels": len(self.channels),
             "messages": sum(not message.deleted for message in self.messages.values()),
@@ -137,6 +146,7 @@ class State:
             "events": len(self.events.events),
             "oldest_marker": self.events.floor,
             "pending_deliveries": len(self.events.pending),
+            "active_faults": self.active_faults,
         }
 
     def ensure_user(self, user_id: int, now: int) -> dict:
@@ -206,7 +216,7 @@ class State:
             data["recipient"]["user_id"] = BOT_ID if incoming else chat_id
         if chat_type != "channel":
             data["sender"] = user(sender_id if sender_id is not None else BOT_ID, now)
-        elif not incoming:
+        else:
             data["stat"] = {"views": 0}
         self.messages[data["body"]["mid"]] = Message(chat_id, data, incoming)
         return data
@@ -286,7 +296,8 @@ class State:
         update = {
             "update_type": "message_created",
             "timestamp": now,
-            "message": message,
+            # Channel history has view counts, but updates omit them.
+            "message": {key: value for key, value in message.items() if key != "stat"},
         }
         if "sender" in message:
             update["user_locale"] = "ru"

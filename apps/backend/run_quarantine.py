@@ -1,10 +1,9 @@
 """Standalone opt-in MAX attachment fetcher for S2."""
 
 import asyncio
-import os
 
 from backend.database import database_engine
-from backend.fetcher import FetchError, checked_url
+from backend.fetcher import FetchError, configured_attachment_access
 from backend.polling import create_bot, source_id
 from backend.quarantine import (
     eligible_submissions,
@@ -14,17 +13,7 @@ from backend.quarantine import (
 
 
 async def run():
-    if os.getenv("MAX_MODE", "mock") != "polling":
-        raise ValueError("Quarantine fetcher requires MAX_MODE=polling")
-    hosts = frozenset(
-        host.strip().lower()
-        for host in os.environ["BACKEND_ATTACHMENT_HOSTS"].split(",")
-        if host.strip()
-    )
-    if not hosts:
-        raise ValueError("No attachment hosts configured")
-    for host in hosts:
-        checked_url(f"https://{host}/", hosts)
+    hosts, emulator_origin = configured_attachment_access("BACKEND_ATTACHMENT_HOSTS")
     client = quarantine_client()
     engine = database_engine()
     bot = create_bot()
@@ -55,6 +44,7 @@ async def run():
                         source_id=source,
                         bot_id=identity.user_id,
                         allowed_hosts=hosts,
+                        emulator_origin=emulator_origin,
                     )
                     print(f"Quarantine {submission_id}: {result}", flush=True)
                 except FetchError as exc:

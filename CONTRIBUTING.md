@@ -14,7 +14,7 @@ Dev1 выполнил S1-02: реализованы проверки Python, с�
 
 Workflow `.github/workflows/ci.yml` запускается на каждый push и PR,
 а также вручную. В нём независимо запускаются `Python checks`, `RabbitMQ smoke`,
-`Compose smoke`, `Pipeline Compose smoke` и `Frontend build`.
+`Compose smoke`, `Pipeline Compose smoke`, `S2 Full Stack` и `Frontend build`.
 Gitleaks работает отдельным workflow с именем проверки `Gitleaks`.
 Workflow `.github/workflows/security.yml` добавляет `Dependency audit`,
 `CodeQL (python)`, `CodeQL (actions)` и `CodeQL (javascript-typescript)`
@@ -22,18 +22,19 @@ Workflow `.github/workflows/security.yml` добавляет `Dependency audit`,
 еженедельно по понедельникам в 05:17 UTC и при ручном запуске.
 
 Добавлены проверки Ruff, типов через ty, запуск pytest, lint и сборка фронтенда.
-Тесты эмулятора уже выполняются. Каркас панели собирается в `Frontend build`;
-тестирование UI пока не добавлено.
+Браузерные проверки панели выполняются в `Compose smoke` и `S2 Full Stack`.
+Для S2 push и PR запускают `make smoke`, ручной запуск CI добавляет
+[проверки брокера](docs/results/s2-10-compose.md) через `make smoke-extended`.
 
 Python: версия 3.14, зависимости разработки задаются в корневом
 `pyproject.toml` и фиксируются в `uv.lock`. Локальная установка и проверки:
 
 ```bash
-uv sync --locked
-uv run ruff check .
-uv run ruff format --check .
-uv run ty check
-uv run pytest
+uv sync --locked --group media
+uv run --no-sync ruff check .
+uv run --no-sync ruff format --check .
+uv run --no-sync ty check
+uv run --no-sync pytest
 ```
 
 Ruff проверяет стиль, безопасность, асинхронный код и цикломатическую

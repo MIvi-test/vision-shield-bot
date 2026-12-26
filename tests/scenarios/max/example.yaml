@@ -3,7 +3,6 @@ version: 1
 id: CI-05
 description: Повтор доставки входного события сохраняет одну заявку
 target: compose
-seed: 42
 timeout_ms: 180000
 
 setup:

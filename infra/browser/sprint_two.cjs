@@ -1,0 +1,61 @@
+// Disposable synthetic account and photo. No session data or traces are saved.
+const assert = require('node:assert/strict')
+const { chromium } = require('playwright')
+
+;(async () => {
+  const browser = await chromium.launch({ headless: true })
+  const context = await browser.newContext()
+  try {
+    const first = await context.newPage()
+    const errors = []
+    first.on('pageerror', error => errors.push(error.message))
+    await first.goto(process.env.PANEL_URL)
+    await first.getByLabel('Логин', { exact: true }).fill('s2-moderator')
+    await first.getByLabel('Пароль', { exact: true }).fill(process.env.PANEL_PASSWORD)
+    const login = first.waitForResponse(response => new URL(response.url()).pathname === '/api/auth/login')
+    await first.getByRole('button', { name: 'Войти', exact: true }).click()
+    assert.equal((await login).status(), 200, 'Browser login failed')
+    await first.getByRole('table').waitFor()
+    await first.getByRole('combobox').selectOption('review_required')
+    const stale = await context.newPage()
+    stale.on('pageerror', error => errors.push(error.message))
+    await stale.goto(process.env.PANEL_URL)
+    await stale.getByRole('table').waitFor()
+    await stale.getByRole('combobox').selectOption('review_required')
+    for (const page of [first, stale]) {
+      await page.locator('tbody').getByRole('button').click()
+      const photo = page.getByRole('img', { name: 'Очищенное фото заявки' })
+      await photo.waitFor()
+      assert.equal(await photo.evaluate(image => image.naturalWidth > 0), true)
+      await page.getByLabel('Причина отклонения').selectOption('MODERATOR_REJECTED_OTHER')
+      const reject = page.getByRole('button', { name: 'Отклонить', exact: true })
+      assert.equal(await reject.isDisabled(), true)
+      await page.getByLabel('Внутренний комментарий').fill('Синтетическое примечание')
+      assert.equal(await reject.isEnabled(), true)
+    }
+    if (process.argv.includes('--reject')) {
+      await first.getByLabel('Причина отклонения').selectOption('MODERATOR_REJECTED_OFF_TOPIC')
+      await first.getByRole('button', { name: 'Отклонить', exact: true }).click()
+      await first.getByText('Решение сохранено.', { exact: true }).waitFor()
+      const card = first.getByRole('region', { name: 'Карточка заявки' })
+      await card.getByText('Отклонено', { exact: true }).waitFor()
+      assert.equal(await card.getByRole('button', { name: 'Одобрить', exact: true }).count(), 0)
+      assert.deepEqual(errors, [])
+      console.log('PASS: Caddy, real JPEG preview and manual rejection')
+      return
+    }
+    await first.getByRole('button', { name: 'Одобрить', exact: true }).click()
+    await first.getByText('Решение сохранено.', { exact: true }).waitFor()
+    await first.getByText('Заявок пока нет.', { exact: true }).waitFor()
+    await stale.getByRole('button', { name: 'Одобрить', exact: true }).click()
+    await stale.getByText('Заявка изменилась. Проверьте обновлённую карточку перед новым решением.', { exact: true }).waitFor()
+    const card = stale.getByRole('region', { name: 'Карточка заявки' })
+    await card.getByText('Одобрено', { exact: true }).waitFor()
+    assert.equal(await card.getByRole('button', { name: 'Одобрить', exact: true }).count(), 0)
+    assert.deepEqual(errors, [])
+    console.log('PASS: Caddy, real JPEG preview, decision validation, approval and stale version')
+  } finally {
+    await context.close()
+    await browser.close()
+  }
+})().catch(error => { console.error(error); process.exitCode = 1 })

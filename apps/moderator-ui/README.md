@@ -1,24 +1,33 @@
-# Панель модератора — первый сценарий
+# Панель модератора
 
 Реализованы вход, восстановление сессии через /api/auth/me, список заявок,
 фильтр статуса, курсорная подгрузка, карточка с согласием и историей и выход.
 Ошибки, пустой список и загрузка отображаются отдельно. Cookie HttpOnly,
 CSRF только в памяти; localStorage/sessionStorage для токенов не используются.
-Все запросы идут на same-origin /api через Caddy. Превью и решения — спринт 2.
+Все запросы идут на same-origin `/api` через Caddy. В S2-07 карточка
+показывает очищенное JPEG-превью. После загрузки модератор может одобрить
+фото или отклонить с причиной. Для причины «Другое» нужно внутреннее
+пояснение. При конфликте версии карточка перечитывается, и модератор
+принимает решение по обновлённым данным.
 
-```bash
-docker compose --profile frontend up --build -d --wait
-docker compose exec backend python apps/backend/create_account.py --username moderator
-```
-
-Откройте http://127.0.0.1:8080. Пароль задаётся явно, вводится дважды без эха.
-Кампания и заявки создаются по apps/backend/README.md. Для другого порта задайте
+Из корня репозитория запустите `make up` и откройте http://127.0.0.1:8080.
+Логин `local-moderator`, пароль хранится в `LOCAL_PANEL_PASSWORD` локального `.env`.
+[Подача заявки](../../docs/operations.md#включить-приём-заявок-и-пройти-демо).
+Для другого порта задайте
 также соответствующий BACKEND_ALLOWED_ORIGINS. Public HTTPS требует Secure-cookie
 и своего точного origin; локальный HTTP-стенд не объявляется production.
 
 Проверки: npm ci, npm run lint, npm run build на Node 24.
 Lint ограничен исходниками src и vite.config.ts, а не зависимостями node_modules.
-Полный браузерный тест: python infra/scripts/smoke_compose.py --sprint-one --browser.
+Для браузерной приёмки S2-07 из корня проекта:
+
+```bash
+make smoke
+```
+
+Контрольный прогон через Caddy подтвердил выдачу JPEG, одобрение и
+обновление устаревшей карточки после 409 в двух вкладках Chromium.
+Media-результат в этой проверке берётся из синтетической фикстуры.
 
 ## Исходная инфраструктура Dev4
 
@@ -51,10 +60,8 @@ Node и npm отсутствуют в runtime.
 
 ### Запуск через Compose
 
-Из корня репозитория подготовьте `.env` по
-[инструкции стенда](../../../docs/operations.md#локальный-compose-s1-03).
-Compose требует заполненные `POSTGRES_PASSWORD` и `RABBITMQ_PASSWORD`
-даже при запуске только панели, поскольку проверяет подстановки всего файла.
+Для запуска только панели подготовьте `.env` командой `make env` из корня.
+Compose проверяет подстановки всего файла даже при запуске одного сервиса.
 
 ```bash
 docker compose up --build -d --wait moderator-ui
@@ -71,10 +78,8 @@ docker compose stop moderator-ui
 docker compose up --build -d --wait moderator-ui backend
 ```
 
-Весь стенд вместе с панелью: `docker compose --profile frontend up --build -d --wait`.
-Для уже работающего стенда предпочтительна команда с конкретными сервисами,
-чтобы не пересоздавать эмулятор; ограничения его перезапуска описаны в инструкции
-стенда. Без профиля обычный `docker compose up` панель не запускает.
+Для [всего стенда](../../docs/operations.md#локальный-compose-s2) выполните `make up`.
+Профиль `frontend` подключится автоматически.
 Caddy обращается к `backend:8000` в общей сети Compose; адрес upstream меняется
 через `PANEL_BACKEND`. Healthcheck наследуется из Dockerfile и проверяет только Caddy.
 Это собранная статика; после изменения исходников повторите команду с `--build`.
@@ -153,5 +158,5 @@ python3 infra/scripts/smoke_moderator_ui.py
 кеширование, заголовки, передачу API/webhook-запросов и конфигурацию HTTPS.
 Свои контейнеры, сеть и теги образов удаляет после проверки; кеш сборки остаётся.
 
-Архитектура и границы компонентов — [docs/ARCHITECTURE.md](../../../docs/ARCHITECTURE.md).
-Контракт API панели — [packages/contracts/api/openapi.yaml](../../../packages/contracts/api/openapi.yaml).
+Архитектура и границы компонентов — [docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md).
+Контракт API панели — [packages/contracts/api/openapi.yaml](../../packages/contracts/api/openapi.yaml).

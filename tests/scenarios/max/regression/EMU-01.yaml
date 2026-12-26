@@ -1,0 +1,21 @@
+version: 1
+id: EMU-01
+description: Публикация через SDK, чтение истории и удаление
+target: emulator
+timeout_ms: 10000
+setup:
+  user_id: 2001
+  channel_id: -5001
+  fixtures: [seedling.png]
+steps:
+  - action: upload_photo
+    params: {fixture: seedling.png, ref: photo}
+  - action: publish_photo
+    params: {ref: photo, post: first}
+  - action: read_history
+  - action: delete_post
+    params: {ref: first}
+  - action: read_history
+assertions:
+  - {observation: channel.posts_count, op: eq, value: 0}
+  - {observation: state.uploads, op: eq, value: 1}

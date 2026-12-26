@@ -4,7 +4,7 @@ import asyncio
 import os
 
 from backend.database import database_engine
-from backend.fetcher import checked_url
+from backend.fetcher import configured_attachment_access
 from backend.max_publisher import MaxPublisher, pending_publications
 from backend.polling import create_bot, source_id
 from backend.publication import (
@@ -17,23 +17,13 @@ from backend.rate_limit import configured_outbound_limiter
 
 
 async def run():
-    if os.getenv("MAX_MODE", "mock") != "polling":
-        raise ValueError("Publisher requires MAX_MODE=polling")
     limiter = configured_outbound_limiter()
     if limiter is None:
         raise ValueError("Publisher requires enforced shared rate limit")
     chat_id = int(os.environ["BACKEND_PUBLICATION_CHAT_ID"])
     if chat_id == 0:
         raise ValueError("Invalid publication target")
-    hosts = frozenset(
-        host.strip().lower()
-        for host in os.environ["BACKEND_MAX_UPLOAD_HOSTS"].split(",")
-        if host.strip()
-    )
-    if not hosts:
-        raise ValueError("No upload hosts configured")
-    for host in hosts:
-        checked_url(f"https://{host}/", hosts)
+    hosts, emulator_origin = configured_attachment_access("BACKEND_MAX_UPLOAD_HOSTS")
     client = object_client(
         os.environ["BACKEND_PUBLISHER_ENDPOINT"],
         os.environ["BACKEND_PUBLISHER_ACCESS_KEY"],
@@ -45,7 +35,13 @@ async def run():
         identity = await bot.get_me()
         source = source_id()
         recipient = PublicationRecipient(source, identity.user_id, chat_id)
-        publisher = MaxPublisher(bot, client, chat_id=chat_id, upload_hosts=hosts)
+        publisher = MaxPublisher(
+            bot,
+            client,
+            chat_id=chat_id,
+            upload_hosts=hosts,
+            emulator_origin=emulator_origin,
+        )
         while True:
             await asyncio.to_thread(
                 recover_publications, engine, source_id=source, bot_id=identity.user_id

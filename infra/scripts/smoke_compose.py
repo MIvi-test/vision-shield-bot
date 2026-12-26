@@ -33,6 +33,7 @@ class ComposeSmoke:
     def __init__(
         self, work: Path, artifacts: Path, *, panel: bool = False, browser: bool = False
     ):
+        self.started_at = str(int(time.time()))
         self.panel = panel
         self.browser = browser
         self.project = f"vision-shield-smoke-{secrets.token_hex(6)}"
@@ -54,6 +55,8 @@ class ComposeSmoke:
                 f"  {service}:\n    image: {backend_image}\n"
                 for service in ("bot", "migrate", "dispatcher", "notifier")
             )
+            + f"  minio:\n    image: {self.project}-minio:smoke\n"
+            + f"  storage-init:\n    image: {self.project}-storage-client:smoke\n"
             + "  max-emulator:\n"
             + f"    image: {self.project}-emulator:smoke\n"
             + '    ports: !override ["127.0.0.1::8080"]\n'
@@ -281,10 +284,23 @@ class ComposeSmoke:
         print(f"Project: {self.project}\nArtifacts: {self.artifacts}", flush=True)
         self.run("config", "--quiet")
         print("Building application images", flush=True)
-        self.run("build", timeout=600)
+        # S1 stops at validating. Only the S2 smoke consumes media tasks.
+        services = ["backend", "bot", "dispatcher", "notifier"]
+        images = ["backend", "max-emulator", "minio", "storage-init"]
+        if self.panel:
+            services.append("moderator-ui")
+            images.append("moderator-ui")
+        self.run("build", *images, timeout=600)
         print("Starting on empty volumes", flush=True)
         self.run(
-            "up", "--no-build", "-d", "--wait", "--wait-timeout", "180", timeout=240
+            "up",
+            "--no-build",
+            "-d",
+            "--wait",
+            "--wait-timeout",
+            "180",
+            *services,
+            timeout=240,
         )
         self.emulator_url = self.url("max-emulator", "8080")
         with self.http.open(
@@ -504,7 +520,9 @@ class ComposeSmoke:
             )
             return json.load(response) if response.code != 204 else {}
 
-    def browser_acceptance(self) -> None:
+    def browser_acceptance(
+        self, script: str = "sprint_one.cjs", *script_args: str
+    ) -> None:
         environment = self.environment | {
             "PANEL_URL": self.panel_url,
             "PANEL_PASSWORD": self.credentials["PANEL_PASSWORD"],
@@ -526,10 +544,13 @@ class ComposeSmoke:
             str(ROOT / "infra/browser") + ":/test:ro",
             "-v",
             str(self.artifacts) + ":/artifacts",
-            "mcr.microsoft.com/playwright:v1.58.2-noble@sha256:6446946a1d9fd62d9ae501312a2d76a43ee688542b21622056a372959b65d63d",
+            "mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199",
             "sh",
             "-c",
-            "cp -r /test /tmp/browser && cd /tmp/browser && npm ci --no-audit --no-fund && node sprint_one.cjs",
+            'cp -r /test /tmp/browser && cd /tmp/browser && npm ci --no-audit --no-fund && node "$@"',
+            "browser",
+            script,
+            *script_args,
         ]
         result = subprocess.run(
             command, env=environment, capture_output=True, text=True, timeout=300
@@ -541,9 +562,7 @@ class ComposeSmoke:
             result.returncode == 0,
             "Browser acceptance failed; see redacted browser.log",
         )
-        self.passed(
-            "Chromium: login, real submissions, detail, filter, reload, mobile layout and logout"
-        )
+        self.passed(f"Chromium: {script}")
 
     def url(self, service: str, port: str) -> str:
         address = self.run("port", service, port)
@@ -553,7 +572,41 @@ class ComposeSmoke:
         )
         return "http://" + address
 
+    def container_exits(self) -> None:
+        # A restarted container can look healthy in ps. Keep only lifecycle data.
+        result = subprocess.run(
+            [
+                self.command[0],
+                "events",
+                "--since",
+                self.started_at,
+                "--until",
+                str(int(time.time())),
+                "--filter",
+                f"label=com.docker.compose.project={self.project}",
+                "--filter",
+                "type=container",
+                "--filter",
+                "event=oom",
+                "--filter",
+                "event=die",
+                "--format",
+                "{{.Time}} {{.Actor.Attributes.name}} {{.Action}} {{.Actor.Attributes.exitCode}}",
+            ],
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        )
+        (self.artifacts / "exits.log").write_text(self.redact(result.stdout))
+
     def diagnostics(self) -> None:
+        try:
+            self.container_exits()
+        except (OSError, subprocess.SubprocessError) as exc:
+            (self.artifacts / "exits.log").write_text(type(exc).__name__ + "\n")
+
         for name, args in (
             ("services.json", ("ps", "-a", "--format", "json")),
             ("services.log", ("logs", "--no-color", "--timestamps", "--tail", "500")),
