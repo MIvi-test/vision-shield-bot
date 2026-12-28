@@ -37,13 +37,18 @@ def detected_format(data: bytes) -> str:
 
 def frame_complete(data: bytes, kind: str) -> bool:
     if kind == "jpeg":
-        return data.endswith(b"\xff\xd9")
+        # Phones append data such as a motion video after the final marker.
+        # Pillow itself reports a truncated JPEG while decoding.
+        return True
     if kind == "png":
         return data.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82")
     return int.from_bytes(data[4:8], "little") + 8 == len(data)
 
 
 def rgb(image: Image.Image) -> Image.Image:
+    if image.mode == "I;16":
+        # A direct conversion clips 16-bit samples to white.
+        image = image.point(lambda sample: sample / 256, "L")
     alpha = (
         image.convert("RGBA").getchannel("A")
         if ("A" in image.getbands() or "transparency" in image.info)

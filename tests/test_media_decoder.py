@@ -78,3 +78,36 @@ def test_rejected_input_produces_no_jpeg(tmp_path, case, reason):
             stream.truncate(10485761)
     assert decode(source, output)["reason"] == reason
     assert not output.exists()
+
+
+def test_jpeg_with_trailing_data_is_accepted(tmp_path):
+    source, output = tmp_path / "source.jpg", tmp_path / "clean.jpg"
+    Image.new("RGB", (800, 600), "red").save(source, format="JPEG")
+    source.write_bytes(source.read_bytes() + b"synthetic motion video")
+    result = decode(source, output)
+    assert "reason" not in result
+    assert b"synthetic motion video" not in output.read_bytes()
+
+
+@pytest.mark.parametrize("tail", [b"", b"synthetic motion video"])
+def test_truncated_jpeg_is_rejected(tmp_path, tail):
+    source, output = tmp_path / "source.jpg", tmp_path / "clean.jpg"
+    thumbnail = tmp_path / "thumbnail.jpg"
+    Image.new("RGB", (160, 120), "blue").save(thumbnail, format="JPEG")
+    # The embedded thumbnail has its own end marker, as in real EXIF data.
+    Image.effect_noise((800, 600), 60).save(
+        source, format="JPEG", comment=thumbnail.read_bytes()
+    )
+    data = source.read_bytes()
+    source.write_bytes(data[: len(data) // 2] + tail)
+    assert decode(source, output)["reason"] == "CORRUPTED_IMAGE"
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("sample,expected", [(0, 0), (20000, 78), (65535, 255)])
+def test_16_bit_gray_png_keeps_brightness(tmp_path, sample, expected):
+    source, output = tmp_path / "source.png", tmp_path / "clean.jpg"
+    Image.new("I;16", (800, 600), sample).save(source, format="PNG")
+    decode(source, output)
+    with Image.open(output) as clean:
+        assert clean.getpixel((0, 0)) == pytest.approx((expected,) * 3, abs=1)
