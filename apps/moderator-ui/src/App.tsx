@@ -124,6 +124,14 @@ function App() {
     finally { if (!controller.signal.aborted) setLoading(false) }
   }
 
+  async function checkPreviewSession(signal: AbortSignal) {
+    try {
+      await api<Identity>('/auth/me', { signal })
+    } catch (e) {
+      if (!signal.aborted && e instanceof ApiError && e.status === 401) failure(e)
+    }
+  }
+
   async function submitDecision(decision: Decision) {
     if (!detail || !identity || busy) return
     const path = '/submissions/' + encodeURIComponent(detail.id)
@@ -181,7 +189,7 @@ function App() {
       {(detail.status === 'review_required' || detail.status === 'approved' || detail.history.some(entry => entry.to_status === 'review_required')) && (
         <ReviewDecision key={`${detail.id}:${detail.version}`} id={detail.id} busy={busy}
           canDecide={detail.status === 'review_required' && ['admin', 'moderator'].includes(identity.user.role)}
-          onDecision={submitDecision} />
+          onDecision={submitDecision} onPreviewError={checkPreviewSession} />
       )}
       <h3>История статусов</h3><ol>{detail.history.map(entry => <li key={entry.id}>{date(entry.occurred_at)}: {entry.from_status ?? 'создание'} → {entry.to_status} · {entry.reason_code ?? 'без кода'} · {entry.actor}</li>)}</ol></section>}
     </>}

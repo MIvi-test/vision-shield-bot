@@ -20,8 +20,26 @@ const { chromium } = require('playwright')
     const stale = await context.newPage()
     stale.on('pageerror', error => errors.push(error.message))
     await stale.goto(process.env.PANEL_URL)
+    const expired = await context.newPage()
+    expired.on('pageerror', error => errors.push(error.message))
+    await expired.goto(process.env.PANEL_URL)
+    await expired.getByRole('table').waitFor()
+    await expired.getByRole('combobox').selectOption('review_required')
+    await expired.route('**/api/submissions/*/preview', route => route.fulfill({ status: 401 }))
+    await expired.route('**/api/auth/me', route => route.fulfill({
+      status: 401, json: { code: 'unauthorized' },
+    }))
+    await expired.locator('tbody').getByRole('button').click()
+    await expired.getByText('Сессия завершилась. Войдите снова.', { exact: true }).waitFor()
+    await expired.getByRole('button', { name: 'Войти', exact: true }).waitFor()
+    await expired.close()
+    await first.route('**/api/submissions/*/preview', route => route.fulfill({ status: 404 }), { times: 1 })
     for (const page of [first, stale]) {
       await page.locator('tbody').getByRole('button').click()
+      if (page === first) {
+        await page.getByText('Превью недоступно.', { exact: true }).waitFor()
+        await page.getByRole('button', { name: 'Повторить загрузку превью' }).click()
+      }
       const photo = page.getByRole('img', { name: 'Очищенное фото заявки' })
       await photo.waitFor()
       assert.equal(await photo.evaluate(image => image.naturalWidth > 0), true)
