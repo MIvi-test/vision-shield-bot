@@ -10,6 +10,8 @@
 !vite.config.ts
 !src/
 !src/**
+!mock/
+!mock/**
 !public/
 !public/**
 **/.env

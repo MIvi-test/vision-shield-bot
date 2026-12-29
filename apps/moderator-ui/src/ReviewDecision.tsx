@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 const rejectionReasons = {
   MODERATOR_REJECTED_OFF_TOPIC: 'Не по теме',
@@ -17,13 +17,24 @@ interface Props {
   busy: boolean
   canDecide: boolean
   onDecision: (decision: Decision) => Promise<void>
+  onPreviewError: (signal: AbortSignal) => Promise<void>
 }
 
-export function ReviewDecision({ id, busy, canDecide, onDecision }: Props) {
+export function ReviewDecision({ id, busy, canDecide, onDecision, onPreviewError }: Props) {
   const [preview, setPreview] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [attempt, setAttempt] = useState(0)
   const [reason, setReason] = useState<Reason | ''>('')
   const [comment, setComment] = useState('')
+  const sessionCheck = useRef<AbortController | null>(null)
+  useEffect(() => () => sessionCheck.current?.abort(), [])
+
+  async function previewFailed() {
+    sessionCheck.current?.abort()
+    const controller = new AbortController()
+    sessionCheck.current = controller
+    await onPreviewError(controller.signal)
+    if (!controller.signal.aborted) setPreview('failed')
+  }
   const commentRequired = reason === 'MODERATOR_REJECTED_OTHER'
   const disabled = busy || preview !== 'ready'
 
@@ -38,7 +49,7 @@ export function ReviewDecision({ id, busy, canDecide, onDecision }: Props) {
     {preview !== 'failed' && <img key={attempt} className="submission-preview"
       hidden={preview !== 'ready'} alt="Очищенное фото заявки"
       src={'/api/submissions/' + encodeURIComponent(id) + '/preview'}
-      onLoad={() => setPreview('ready')} onError={() => setPreview('failed')} />}
+      onLoad={() => setPreview('ready')} onError={() => void previewFailed()} />}
     {canDecide && <form onSubmit={event => {
       event.preventDefault()
       const explanation = comment.trim()

@@ -786,7 +786,7 @@ class S2BackendSmoke(ComposeSmoke):
         self.until(
             lambda: (
                 self.sql(
-                    "SELECT count(*) FROM audit_events WHERE reason_code='MODERATOR_REJECTED_OFF_TOPIC'"
+                    "SELECT count(*) FROM audit_events WHERE reason_code='MODERATOR_REJECTED_OTHER' AND internal_comment='Синтетическое примечание'"
                 )
                 == 1
             ),
@@ -796,7 +796,9 @@ class S2BackendSmoke(ComposeSmoke):
             self.sql("SELECT count(*) FROM publication_operations") == 1,
             "Manually rejected photo created a publication",
         )
-        self.passed("Chromium: off-topic rejection through real media-worker")
+        self.passed(
+            "Chromium: other rejection with explanation through real media-worker"
+        )
 
 
 def main():

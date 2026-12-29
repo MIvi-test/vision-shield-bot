@@ -84,9 +84,15 @@ def manifest_rows(
     labels: list[tuple[str, str, str | None, str]],
     existing: list[dict[str, Any]],
     prefix: str,
+    *,
+    split: str = "tuning",
 ) -> list[dict[str, Any]]:
     """Build new manifest rows; raise ValueError if labeling is incomplete."""
+    if split not in {"tuning", "control"}:
+        raise ValueError(f"неизвестная часть набора: {split}")
     by_file = {c["local_file"]: c for c in candidates}
+    other_authors = {row["author"] for row in existing if row["split"] != split}
+    hashes = {row["sha256"] for row in existing}
     known = {row["source_url"] for row in existing}
     unset = [file for file, label, _, _ in labels if label == UNSET]
     if unset:
@@ -100,13 +106,19 @@ def manifest_rows(
             raise ValueError(f"{file}: нет в candidates.jsonl")
         if candidate["source_url"] in known:
             continue
+        if candidate["author"] in other_authors:
+            raise ValueError(f"{file}: автор уже присутствует в другой части набора")
+        if candidate["sha256"] in hashes:
+            raise ValueError(f"{file}: изображение уже есть в манифесте по SHA-256")
+        hashes.add(candidate["sha256"])
+        known.add(candidate["source_url"])
         rows.append(
             {
                 "id": f"{prefix}-{len(existing) + len(rows) + 1:04d}",
                 "sha256": candidate["sha256"],
                 "label": label,
                 "category": category,
-                "split": "tuning",
+                "split": split,
                 "source_url": candidate["source_url"],
                 "file_url": candidate["file_url"],
                 "license": candidate["license"],
@@ -125,6 +137,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("command", choices=["template", "build"])
     parser.add_argument("--dataset", default="nature")
     parser.add_argument("--prefix", default="nat")
+    parser.add_argument("--split", choices=["tuning", "control"], default="tuning")
     args = parser.parse_args(argv)
 
     work = REPO_ROOT / "data" / "candidates" / args.dataset
@@ -147,7 +160,11 @@ def main(argv: list[str]) -> int:
     existing = read_jsonl(manifest)
     try:
         rows = manifest_rows(
-            candidates, read_labels(labels_file), existing, args.prefix
+            candidates,
+            read_labels(labels_file),
+            existing,
+            args.prefix,
+            split=args.split,
         )
     except ValueError as error:
         print(f"Манифест не изменён: {error}")
