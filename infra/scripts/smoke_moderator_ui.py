@@ -51,8 +51,10 @@ def request(
     method: str = "GET",
     headers: dict[str, str] | None = None,
     body: str | None = None,
+    *,
+    timeout: float = 3,
 ) -> tuple[int, dict[str, str], bytes]:
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
         connection.request(method, path, body=body, headers=headers or {})
         response = connection.getresponse()
@@ -157,7 +159,11 @@ def main() -> None:
         security_headers(headers)
         secret = uuid.uuid4().hex
         status, headers, _ = request(
-            port, "/api/offline?marker=smoke", headers={"X-Max-Bot-Api-Secret": secret}
+            port,
+            "/api/offline?marker=smoke",
+            headers={"X-Max-Bot-Api-Secret": secret},
+            # Docker DNS and the proxy's dial timeout precede the 502 response.
+            timeout=15,
         )
         require(status == 502, "Offline API was replaced with SPA HTML")
         require(headers.get("cache-control") == "no-store", "502 is cacheable")
