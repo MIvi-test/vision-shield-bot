@@ -102,7 +102,7 @@ def test_rejects_non_emulator_addresses(monkeypatch, url):
 
 def test_real_polling_uses_only_official_endpoint(monkeypatch):
     monkeypatch.setenv("MAX_MODE", "polling")
-    monkeypatch.setenv("MAX_BOT_TOKEN", "test-token")
+    monkeypatch.setenv("MAX_BOT_TOKEN", BOT_TOKEN)
     monkeypatch.setenv("MAX_API_BASE_URL", "http://localhost:8081")
     bot = create_bot()
     assert bot.api_url == "https://platform-api2.max.ru"

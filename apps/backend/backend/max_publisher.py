@@ -6,15 +6,17 @@ from datetime import UTC, datetime
 
 import aiohttp
 from maxapi.enums import UploadType
+from maxapi.methods.types.sended_message import SendedMessage
 from maxapi.types import AttachmentUpload
 from maxapi.types.attachments.upload import AttachmentPayload
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from backend.database import InboxEvent, PublicationOperation, Submission
-from backend.fetcher import PublicResolver, checked_url
+from backend.fetcher import attachment_connector, checked_attachment_url
+from backend.max_endpoints import MockOrigin
 from backend.preview import read_preview
-from backend.publication import PublicationAttempt
+from backend.publication import AttachmentNotReady, PublicationAttempt
 
 
 def pending_publications(engine, *, source_id: str, bot_id: int, limit: int = 100):
@@ -39,9 +41,15 @@ def pending_publications(engine, *, source_id: str, bot_id: int, limit: int = 10
         )
 
 
-async def upload_image(url: str, data: bytes, *, allowed_hosts: frozenset[str]) -> str:
-    checked_url(url, allowed_hosts)
-    connector = aiohttp.TCPConnector(resolver=PublicResolver(), use_dns_cache=False)
+async def upload_image(
+    url: str,
+    data: bytes,
+    *,
+    allowed_hosts: frozenset[str],
+    emulator_origin: MockOrigin | None = None,
+) -> str:
+    checked_attachment_url(url, allowed_hosts, emulator_origin)
+    connector = attachment_connector(emulator_origin)
     timeout = aiohttp.ClientTimeout(total=30)
     try:
         async with (
@@ -77,11 +85,20 @@ async def upload_image(url: str, data: bytes, *, allowed_hosts: frozenset[str]) 
 
 
 class MaxPublisher:
-    def __init__(self, bot, client, *, chat_id: int, upload_hosts: frozenset[str]):
+    def __init__(
+        self,
+        bot,
+        client,
+        *,
+        chat_id: int,
+        upload_hosts: frozenset[str],
+        emulator_origin: MockOrigin | None = None,
+    ):
         self.bot = bot
         self.client = client
         self.chat_id = chat_id
         self.upload_hosts = upload_hosts
+        self.emulator_origin = emulator_origin
 
     async def prepare(self, attempt: PublicationAttempt) -> AttachmentUpload:
         image = await asyncio.to_thread(
@@ -92,17 +109,35 @@ class MaxPublisher:
             expected_size=attempt.sanitized_size,
         )
         upload = await self.bot.get_upload_url(UploadType.IMAGE)
-        token = await upload_image(upload.url, image, allowed_hosts=self.upload_hosts)
+        token = await upload_image(
+            upload.url,
+            image,
+            allowed_hosts=self.upload_hosts,
+            emulator_origin=self.emulator_origin,
+        )
         attachment = AttachmentUpload(
             type=UploadType.IMAGE, payload=AttachmentPayload(token=token)
         )
         return attachment
 
     async def send_prepared(self, attachment: AttachmentUpload) -> str:
-        result = await self.bot.send_message(
-            chat_id=self.chat_id, attachments=[attachment]
-        )
-        if result is None or result.message.body is None:
+        # SendMessage hides attachment.not.ready even with SDK retries disabled.
+        session = await self.bot.ensure_session()
+        async with session.post(
+            f"{self.bot.api_url}/messages",
+            params={**self.bot.params, "chat_id": self.chat_id},
+            json={"attachments": [attachment.model_dump(mode="json")]},
+            allow_redirects=False,
+        ) as response:
+            if response.status != 400 and not 200 <= response.status < 300:
+                raise ValueError("MAX did not confirm the post")
+            raw = await response.json(content_type=None)
+            if response.status == 400:
+                if isinstance(raw, dict) and raw.get("code") == "attachment.not.ready":
+                    raise AttachmentNotReady
+                raise ValueError("MAX did not confirm the post")
+            result = SendedMessage.model_validate(raw)
+        if result.message.body is None:
             raise ValueError("MAX did not confirm the post")
         return result.message.body.mid
 

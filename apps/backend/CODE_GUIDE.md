@@ -38,7 +38,7 @@ HTTP-сервер Backend сейчас не требуется. Два вари�
 | Хочу разобраться или изменить | Файл |
 | --- | --- |
 | HTTP-маршруты Backend | [backend/__init__.py](backend/__init__.py) |
-| Адрес эмулятора, режим и создание клиента MAX | [backend/polling.py](backend/polling.py), `create_mock_bot()` |
+| Адрес эмулятора, режим и создание клиента MAX | [backend/max_endpoints.py](backend/max_endpoints.py), [backend/polling.py](backend/polling.py), `create_mock_bot()` |
 | Простые ответы бота без кампании | [backend/replies.py](backend/replies.py) |
 | Получение событий и отправку сохранённых ответов | [backend/durable_polling.py](backend/durable_polling.py) |
 | Защиту от повторной обработки и сохранение marker | [backend/inbox.py](backend/inbox.py) |
@@ -255,6 +255,24 @@ SHA-256 файла из sanitized, ограничивает и проверяе�
 ограничено временем и размером с потоковым SHA-256. Временный файл создаёт и
 удаляет вызывающий код.
 
+### `backend/max_endpoints.py` — доступ к S2-эмулятору
+
+`mock_api_url()` проверяет локальный HTTP-адрес без пути и credentials.
+`configured_mock_origin()` возвращает `MockOrigin` только для mock, `None`
+для polling и отклоняет неизвестный режим. `MockOrigin.check()` сверяет схему,
+хост и порт каждой файловой ссылки с настроенным адресом; `require_mock()`
+повторно проверяет режим и настройки перед сетью. Другие origin запрещены.
+
+В `fetcher.py` функция `configured_attachment_access()` выбирает exact origin
+для mock или HTTPS allowlist для polling. `checked_attachment_url()` проверяет
+исходную ссылку и каждый redirect; `attachment_connector()` использует обычный
+DNS только для mock, а для реального MAX — `PublicResolver`.
+`download_submission_attachment()` и `quarantine_submission()` передают
+необязательный `emulator_origin` по всей цепочке. `MaxPublisher` использует
+ту же политику в `upload_image()`, не отправляя файловому серверу токен бота.
+`run_publisher.py` и `run_decision_notifier.py` также поддерживают mock; общий
+лимит Redis обязателен в обоих режимах.
+
 ### `backend/quarantine.py` и `run_quarantine.py` — отдельный fetcher
 
 `eligible_submissions()` и `still_eligible()` выбирают заявки с согласием,
@@ -263,14 +281,30 @@ SHA-256 файла из sanitized, ограничивает и проверяе�
 файл во временное хранилище, записывает новый ключ в `quarantine` с условием
 отсутствия объекта и только после успеха атомарно регистрирует asset и outbox.
 `quarantine_client()` использует ограниченные credentials `pipeline-fetch`.
-Процесс `run_quarantine.py` работает только с реальным polling, требует явный
-список разрешённых хостов и обходит заявки страницами; для актуального S2-01
-есть отдельное дополнение `compose.s2-backend.yaml`.
-При сбое между записью и регистрацией или при дубле возможен осиротевший объект;
-у роли нет прав удаления, задача очистки ещё не реализована. Интеграция с реальным
-MAX, MinIO и worker ещё не подтверждена.
+Процесс `run_quarantine.py` выбирает сетевой доступ по `MAX_MODE` и обходит
+заявки страницами. Для реального polling нужен явный список разрешённых хостов;
+для реального MAX есть дополнение `compose.s2-backend.yaml`.
+В mock разрешён только origin эмулятора; описание проверки —
+[Backend и S2-эмулятор](../../docs/results/s2-backend-emulator.md).
+При сбое между записью и регистрацией или при дубле возможен осиротевший объект.
+У Fetcher нет прав удаления. `quarantine_lock_id()` вычисляет общий для Fetcher
+и GC ключ блокировки заявки.
 `submissions.process_message()` сообщает об ожидании проверки и не обещает
 пользователю завершённую загрузку до фактической обработки.
+
+### `backend/quarantine_gc.py` и `run_quarantine_gc.py` — очистка карантина S2-18
+
+`collect()` удерживает блокировку одного прохода и запрашивает страницы по
+500 объектов. `candidate()` проверяет формат ключа и возраст от 48 часов.
+`unreferenced()` исключает неизвестные и активные заявки, ссылки из
+`media_assets` и `media_outbox`, совпадающие или активные операции.
+`sweep()` берёт блокировки Fetcher группами до 25 заявок, включая последнюю
+неполную группу (`strict=False`). Для каждой группы повторяет запрос
+и через `unchanged()` сверяет время изменения и ETag. В режиме `apply`
+удаление запрашивается с `IfMatch`. Лимит в 500 действует на весь проход.
+
+`next_run()` выбирает следующую границу расписания UTC. `run()` открывает
+отдельные подключения и выводит счётчики. [Настройка GC](../../docs/operations.md#s2-18-gc).
 
 ### `backend/preview.py` — проект превью S2-06
 
@@ -672,8 +706,13 @@ Dev4; локальные тесты сами по себе не закрываю
 - `MaxPublisher.prepare()` проверяет sanitized и загружает изображение;
   `send_prepared()` выполняет только отправку поста. `deliver_publication()`
   удерживает advisory lock операции, готовит изображение до `sending`,
-  берёт permit непосредственно перед постом и фиксирует неизвестный результат
-  без автоматического повтора. Три ошибки подготовки дают `preparation_failed`.
+  берёт permit перед каждой попыткой поста и фиксирует неизвестный результат
+  без автоматического повтора. Некорректные метаданные переводят только текущую
+  операцию в `preparation_failed`. Для ошибок подготовки и явного ответа
+  HTTP 400 `attachment.not.ready` действует общий бюджет из трёх ошибок.
+  Пока бюджет есть, Publisher повторяет POST с тем же вложением через секунду.
+  `send_prepared()` использует HTTP-сессию SDK напрямую, чтобы распознать этот
+  ответ, выполнить ровно один POST и отключить перенаправления.
 - `recover_publications()` проверяет только операции своего source/bot. Если
   lock отправителя свободен, `sending` становится `publication_unknown` с аудитом;
   активная отправка не затрагивается. `create_bot()` отключает оба механизма
@@ -699,3 +738,30 @@ Dev4; локальные тесты сами по себе не закрываю
 `media_results.invalid_result_diagnostic()` сохраняет digest, имя очереди и только
 корректные UUID event/operation/submission; прочие поля и заголовки не копируются.
 Это позволяет сверять диагностическую DLQ с БД без хранения недоверенного тела.
+
+
+### Интеграция Backend с реальными сервисами S2
+
+`tests/test_backend_pipeline.py` проверяет `quarantine_submission()`,
+`dispatch_media_one()`, `handle_delivery()` и `read_preview()` с PostgreSQL,
+MinIO и RabbitMQ, настоящими ролями и golden media result. Фикстура `intake`
+сохраняет согласие, получает исходное сообщение через тестовый объект SDK и
+скачивает PNG по HTTP. `result_event()` связывает контрактный результат с
+зарегистрированной операцией; `snapshot()` сверяет состояние и побочные записи
+при откате и повторе. `services` допустима только на одноразовом стенде.
+
+Команда `uv run --no-sync python infra/scripts/check_backend_pipeline.py`
+создаёт такой стенд и очищает его после прогона. Она добавлена в CI job
+`Pipeline Compose smoke`. БД-фикстура `tests/backend_test_database.py`
+создаёт и удаляет отдельную схему PostgreSQL.
+[Протокол и ограничения](../../docs/results/s2-backend-pipeline.md).
+
+
+`make up` через `compose.yaml` запускает Fetcher, media dispatcher,
+consumer результатов, Publisher и notifier решений с mock MAX.
+`infra/scripts/local_stack.py` передаёт один `MAX_SOURCE_ID` всем процессам
+MAX, задаёт канал по конфигурации Publisher и запускает GC после подготовки
+ролей. По умолчанию GC только подсчитывает кандидатов. Скрипт
+`infra/scripts/smoke_s2_backend.py` проверяет взаимодействие контейнеров через
+SDK, RabbitMQ, MinIO и HTTP API. Описание границы media и запуска приведено
+в [отчёте](../../docs/results/s2-backend-compose.md).

@@ -12,7 +12,9 @@ for bucket in quarantine sanitized; do
     mc mb --ignore-existing "local/$bucket"
     mc anonymous set none "local/$bucket"
 done
-for role in fetch media cv api publisher; do
+roles="fetch media cv api publisher"
+if [ -n "${MINIO_GC_PASSWORD:-}" ]; then roles="$roles gc"; fi
+for role in $roles; do
     variable=$(echo "MINIO_${role}_PASSWORD" | tr '[:lower:]' '[:upper:]')
     password=$(printenv "$variable")
     mc admin policy create local "$role" "/storage/$role.json"

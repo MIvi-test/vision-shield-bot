@@ -5,9 +5,10 @@ from threading import Barrier
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from backend.database import AuditEvent, PublicationOperation
+from backend.database import AuditEvent, MediaOperation, PublicationOperation
 from backend.moderation import decide_submission
 from backend.publication import (
+    AttachmentNotReady,
     PublicationRecipient,
     claim_publication,
     deliver_publication,
@@ -68,6 +69,67 @@ def test_confirmed_message_id_is_recorded_once(db_engine, campaign_id):
         operation = session.get(PublicationOperation, operation_id)
         assert operation is not None and operation.state == "sent"
         assert operation.message_id == "message-1"
+
+
+@pytest.mark.parametrize("eventual_success", [True, False])
+def test_attachment_readiness_reuses_upload_and_counts_each_send(
+    db_engine, campaign_id, eventual_success
+):
+    operation_id = prepare_publication(db_engine, campaign_id)
+    prepared = object()
+    prepare = AsyncMock(return_value=prepared)
+    send = AsyncMock(
+        side_effect=[
+            AttachmentNotReady(),
+            AttachmentNotReady(),
+            "message-1" if eventual_success else AttachmentNotReady(),
+        ]
+    )
+    limiter = Mock()
+    limiter.check.return_value = LimitResult(True, 0)
+    recipient = PublicationRecipient("delivery-test", 1001, 2001)
+    kwargs = {"prepare": prepare, "limiter": limiter, "recipient": recipient}
+    expected = "sent" if eventual_success else "preparation_failed"
+    assert (
+        asyncio.run(deliver_publication(db_engine, operation_id, send, **kwargs))
+        == expected
+    )
+    assert (
+        asyncio.run(deliver_publication(db_engine, operation_id, send, **kwargs))
+        == "not_claimed"
+    )
+    prepare.assert_awaited_once()
+    assert [call.args for call in send.await_args_list] == [(prepared,)] * 3
+    assert limiter.check.call_count == 3
+    with Session(db_engine) as session:
+        assert session.get_one(PublicationOperation, operation_id).state == expected
+
+
+def test_invalid_metadata_fails_only_the_publication(db_engine, campaign_id):
+    operation_id = prepare_publication(db_engine, campaign_id)
+    with Session(db_engine) as session, session.begin():
+        operation = session.get_one(PublicationOperation, operation_id)
+        media = session.get_one(MediaOperation, operation.media_operation_id)
+        media.sanitized_sha256 = "bad-digest"
+    prepare, send = AsyncMock(), AsyncMock()
+    assert (
+        asyncio.run(deliver_publication(db_engine, operation_id, send, prepare=prepare))
+        == "not_claimed"
+    )
+    prepare.assert_not_awaited()
+    send.assert_not_awaited()
+    with Session(db_engine) as session:
+        operation = session.get_one(PublicationOperation, operation_id)
+        assert operation.state == "preparation_failed"
+        assert (
+            session.scalar(
+                select(AuditEvent.reason_code)
+                .where(AuditEvent.submission_id == operation.submission_id)
+                .order_by(AuditEvent.sequence.desc())
+                .limit(1)
+            )
+            == "PUBLICATION_PREPARATION_FAILED"
+        )
 
 
 def test_concurrent_claim_has_one_winner(db_engine, campaign_id):

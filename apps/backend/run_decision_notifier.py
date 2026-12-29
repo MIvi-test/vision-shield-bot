@@ -1,17 +1,16 @@
 """Standalone durable moderation-decision notifier."""
 
 import asyncio
-import os
 
 from backend.database import database_engine
 from backend.decision_delivery import deliver_decision, pending_decisions
+from backend.max_endpoints import configured_mock_origin
 from backend.polling import create_bot, source_id
 from backend.rate_limit import configured_outbound_limiter
 
 
 async def run():
-    if os.getenv("MAX_MODE", "mock") != "polling":
-        raise ValueError("Decision notifier requires MAX_MODE=polling")
+    configured_mock_origin()  # Validate the selected mode before connecting.
     limiter = configured_outbound_limiter()
     if limiter is None:
         raise ValueError("Decision notifier requires shared rate limit")

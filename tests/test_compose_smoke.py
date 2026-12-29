@@ -94,6 +94,10 @@ def test_failure_collects_logs_cleans_only_own_project_and_returns_failure(
 
     def command(args, **kwargs):
         calls.append(args)
+        if args[:2] == ["docker", "events"]:
+            if diagnostics_timeout:
+                raise subprocess.TimeoutExpired(args, 10)
+            return subprocess.CompletedProcess(args, 0, "dispatcher die 137", "")
         if diagnostics_timeout and "logs" in args:
             raise subprocess.TimeoutExpired(args, 30)
         output = "\n".join(credentials) if "logs" in args else "[]"
@@ -110,9 +114,52 @@ def test_failure_collects_logs_cleans_only_own_project_and_returns_failure(
     result = json.loads((directory / "result.json").read_text())
     assert result["error"] == "SmokeError: [REDACTED]"
     assert (directory / "services.log").exists()
+    exits = (directory / "exits.log").read_text().strip()
+    assert exits == ("TimeoutExpired" if diagnostics_timeout else "dispatcher die 137")
     for call in calls:
+        if call[:2] == ["docker", "events"]:
+            assert f"label=com.docker.compose.project={result['project']}" in call
+            assert "event=oom" in call and "event=die" in call
+            assert "--until" in call
+            continue
         assert call[call.index("-p") + 1] == result["project"]
         assert not Path(call[call.index("--env-file") + 1]).exists()
     assert "down" in calls[-1] and "--volumes" in calls[-1]
     for path in directory.iterdir():
         assert all(secret not in path.read_text() for secret in credentials)
+
+
+def test_s2_mock_runner_isolates_management_context_and_real_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from smoke_s2_backend import S2BackendSmoke
+
+    inherited = secrets.token_hex(24)
+    for key in (
+        "COMPOSE_FILE",
+        "COMPOSE_PROJECT_NAME",
+        "MAX_BOT_TOKEN",
+        "MAX_EMULATOR_MANAGEMENT_TOKEN",
+        "BACKEND_PUBLICATION_CHAT_ID",
+        "MAX_SOURCE_ID",
+    ):
+        monkeypatch.setenv(key, inherited)
+    work = tmp_path / "work"
+    work.mkdir()
+    smoke = S2BackendSmoke(work, tmp_path / "artifacts")
+    assert inherited not in smoke.environment.values()
+    assert inherited not in smoke.env_file.read_text()
+    assert smoke.env_file.stat().st_mode & 0o777 == 0o600
+    assert (
+        smoke.credentials["MAX_EMULATOR_MANAGEMENT_TOKEN"]
+        != smoke.credentials["MAX_EMULATOR_TOKEN"]
+    )
+    assert "MAX_BOT_TOKEN=" not in smoke.env_file.read_text()
+    assert smoke.command[-2:] == ["-p", smoke.project]
+    assert (
+        smoke.credentials["POSTGRES_GC_PASSWORD"]
+        != smoke.credentials["MINIO_GC_PASSWORD"]
+    )
+
+    sample = "http://max-emulator:8080/uploadImage?r=ephemeral http://max-emulator:8080/uploaded-media/ephemeral"
+    assert "ephemeral" not in smoke.redact(sample)

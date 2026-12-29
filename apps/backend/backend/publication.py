@@ -1,6 +1,7 @@
 """Persist publication attempts conservatively around the external call."""
 
 import asyncio
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -33,6 +34,10 @@ class PublicationRecipient:
     source_id: str
     bot_id: int
     subject_id: int
+
+
+class AttachmentNotReady(Exception):
+    """MAX explicitly rejected the post before creating it."""
 
 
 def record_publication_event(
@@ -105,11 +110,13 @@ def claim_publication(
             or media is None
             or media.submission_id != submission.id
             or media.state != "completed"
-            or not media.sanitized_sha256
+            or media.sanitized_sha256 is None
+            or re.fullmatch(r"[0-9a-f]{64}", media.sanitized_sha256) is None
             or media.sanitized_size is None
             or not 1 <= media.sanitized_size <= MAX_PREVIEW_BYTES
         ):
-            raise ValueError("Publication is not eligible")
+            mark_preparation_failed(session, operation, submission)
+            return None
         if claim:
             operation.state = "sending"
             record_publication_event(session, submission, "PUBLICATION_STARTED")
@@ -160,6 +167,7 @@ async def _deliver_publication(
     """One external call per claimed operation, including ambiguous failures."""
     if (limiter is None) != (recipient is None):
         raise ValueError("Publication limiter and recipient must be supplied together")
+    prepared = None
     if prepare is not None:
         attempt = await asyncio.to_thread(
             claim_publication, engine, operation_id, claim=False
@@ -171,6 +179,24 @@ async def _deliver_publication(
         except Exception:
             await asyncio.to_thread(defer_preparation, engine, operation_id)
             return "preparation_failed"
+    while True:
+        result = await _send_publication(
+            engine,
+            operation_id,
+            send,
+            prepared,
+            limiter,
+            recipient,
+            has_prepared=prepare is not None,
+        )
+        if result != "attachment_not_ready":
+            return result
+        await asyncio.sleep(1)
+
+
+async def _send_publication(
+    engine, operation_id, send, prepared, limiter, recipient, *, has_prepared: bool
+) -> str:
     if limiter is not None and recipient is not None:
         if not await asyncio.to_thread(publication_pending, engine, operation_id):
             return "not_claimed"
@@ -187,13 +213,17 @@ async def _deliver_publication(
     if attempt is None:
         return "not_claimed"
     try:
-        message_id = await send(prepared if prepare is not None else attempt)
+        message_id = await send(prepared if has_prepared else attempt)
         if (
             not isinstance(message_id, str)
             or not message_id.strip()
             or len(message_id) > 256
         ):
             raise ValueError("Unconfirmed MAX message ID")
+    except AttachmentNotReady:
+        return await asyncio.to_thread(
+            defer_preparation, engine, operation_id, attachment_not_ready=True
+        )
     except Exception:
         await asyncio.to_thread(
             finish_publication, engine, operation_id, message_id=None
@@ -280,26 +310,44 @@ def recover_publications(engine, *, source_id: str, bot_id: int) -> int:
     return recovered
 
 
-def defer_preparation(engine, operation_id: UUID):
+def mark_preparation_failed(
+    session: Session, operation: PublicationOperation, submission: Submission
+) -> None:
+    operation.state = "preparation_failed"
+    operation.next_attempt_at = None
+    record_publication_event(session, submission, "PUBLICATION_PREPARATION_FAILED")
+
+
+def defer_preparation(
+    engine, operation_id: UUID, *, attachment_not_ready: bool = False
+) -> str:
     with Session(engine) as session, session.begin():
         row = session.execute(
             select(PublicationOperation)
             .where(PublicationOperation.id == operation_id)
             .with_for_update()
         ).scalar_one()
-        if row.state != "pending":
-            return
+        expected = "sending" if attachment_not_ready else "pending"
+        if row.state != expected:
+            return "not_claimed"
         row.preparation_attempts += 1
-        row.next_attempt_at = datetime.now(UTC) + timedelta(
-            seconds=30 * row.preparation_attempts
-        )
-        if row.preparation_attempts >= 3:
-            row.state = "preparation_failed"
+        if attachment_not_ready or row.preparation_attempts >= 3:
             submission = session.execute(
                 select(Submission)
                 .where(Submission.id == row.submission_id)
                 .with_for_update()
             ).scalar_one()
+            if row.preparation_attempts >= 3:
+                mark_preparation_failed(session, row, submission)
+                return "preparation_failed"
             record_publication_event(
-                session, submission, "PUBLICATION_PREPARATION_FAILED"
+                session, submission, "PUBLICATION_ATTACHMENT_NOT_READY"
             )
+        row.state = "pending"
+        if attachment_not_ready:
+            row.next_attempt_at = None
+            return "attachment_not_ready"
+        row.next_attempt_at = datetime.now(UTC) + timedelta(
+            seconds=30 * row.preparation_attempts
+        )
+        return "preparation_failed"

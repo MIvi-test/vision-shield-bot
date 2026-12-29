@@ -74,7 +74,7 @@ MAX в миллисекундах. Селектор по ID принимает �
 
 | Ресурс в `/__test__/` | Операции |
 | --- | --- |
-| `state` | `GET` для счётчиков, `DELETE` для сброса. Активный polling или файловая передача блокирует сброс с 409 |
+| `state` | `GET` возвращает счётчики и `history_id` текущего экземпляра истории. `DELETE` сбрасывает состояние и выдаёт новый `history_id`. Активный polling или файловая передача блокирует сброс с 409 |
 | `configuration` | `GET` и `PUT` настроек upload. Принимает `ready_delay_ms` или `ready_after_attempts`, а также `ttl_ms` |
 | `users`, `channels` | `GET` и `POST`. `PATCH /channels/{chat_id}/permissions` обновляет переданные поля |
 | `outgoing` | `GET /outgoing` показывает ответы бота |

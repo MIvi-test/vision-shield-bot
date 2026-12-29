@@ -80,6 +80,16 @@
 | Число отклонённых невалидных файлов | Файловый набор, результаты media и счётчик стенда |
 | Результаты негативных и security-тестов | Отчёт с проверкой, результатом и ограничением |
 
+## Backend с MinIO и RabbitMQ в Sprint 2
+
+`uv run --no-sync python infra/scripts/check_backend_pipeline.py` запускает
+изолированный стенд S2-01 и интеграционные сценарии Backend. Проверяет настоящие
+роли MinIO/RabbitMQ, повтор задания после confirm без коммита, повтор результата
+после коммита без ACK, откат транзакции с переходом по retry и безопасный DLQ.
+Включён в CI `Pipeline Compose smoke`; обычный pytest пропускает этот набор.
+[Результат, условия запуска и границы](results/s2-backend-pipeline.md).
+Golden media result сохраняет явную границу с ещё не подключённым media-worker.
+
 ## Реальная приёмка S1-16
 
 `python infra/scripts/smoke_compose.py --sprint-one --browser` проверяет чистые
