@@ -136,3 +136,27 @@ def test_unlabeled_file_stops_the_build() -> None:
 def test_unknown_file_stops_the_build() -> None:
     with pytest.raises(ValueError, match=r"нет в candidates\.jsonl"):
         manifest_rows(CANDIDATES, labels((9, "suitable")), [], "nat")
+
+
+def test_control_split_requires_new_authors_and_hashes() -> None:
+    existing = manifest_rows(CANDIDATES[:1], labels((1, "suitable")), [], "nat")
+    rows = manifest_rows(
+        CANDIDATES, labels((2, "off_topic")), existing, "nat", split="control"
+    )
+    assert rows[0]["split"] == "control"
+    with pytest.raises(ValueError, match="автор уже присутствует"):
+        manifest_rows(
+            [candidate(3, author=existing[0]["author"])],
+            labels((3, "suitable")),
+            existing,
+            "nat",
+            split="control",
+        )
+    with pytest.raises(ValueError, match="SHA-256"):
+        manifest_rows(
+            [candidate(3, sha256=existing[0]["sha256"])],
+            labels((3, "suitable")),
+            existing,
+            "nat",
+            split="control",
+        )
