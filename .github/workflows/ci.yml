@@ -201,15 +201,10 @@ jobs:
         working-directory: apps/moderator-ui
         run: npm ci
 
-      - name: Lint frontend
+      - name: Check frontend contract, tests and build
         if: ${{ hashFiles('apps/moderator-ui/package.json') != '' }}
         working-directory: apps/moderator-ui
-        run: npm run lint
-
-      - name: Build frontend
-        if: ${{ hashFiles('apps/moderator-ui/package.json') != '' }}
-        working-directory: apps/moderator-ui
-        run: npm run build
+        run: npm run check
 
       - name: Set up Python for container smoke
         if: ${{ hashFiles('apps/moderator-ui/package.json') != '' }}
