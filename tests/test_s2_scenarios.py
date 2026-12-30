@@ -136,25 +136,25 @@ def test_real_retry_chain_requires_same_task_and_both_delays():
     events = [
         {
             "queue": f"media.tasks.{i}",
-            "task_id": "task",
+            "event_id": "task",
             "time": t,
-            "code": "STORAGE_UNAVAILABLE",
+            "error_code": "STORAGE_UNAVAILABLE",
         }
         for i, t in enumerate([0, 10, 60], start=1)
     ]
     events.append(
         {
             "queue": "media.exhausted",
-            "task_id": "task",
+            "event_id": "task",
             "time": 61,
-            "code": "RETRIES_EXHAUSTED",
+            "error_code": "RETRIES_EXHAUSTED",
         }
     )
     assert check_delays(events) == [10, 50]
     events[2]["time"] = 59
     with pytest.raises(SmokeError, match="delay"):
         check_delays(events)
-    events[1]["task_id"] = "unrelated"
+    events[1]["event_id"] = "unrelated"
     with pytest.raises(SmokeError, match="Task changed"):
         check_delays(events)
 

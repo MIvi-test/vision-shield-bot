@@ -146,6 +146,15 @@ def result_event(task, result, duration_ms):
     }
 
 
+def broker_history(properties):
+    """Describe broker transitions without routing data or the task body."""
+    fields = ("queue", "reason", "count", "time")
+    return [
+        {field: entry[field] for field in fields if field in entry}
+        for entry in (properties.headers or {}).get("x-death", [])
+    ]
+
+
 def publish(channel, exchange, key, body, message_id=None):
     channel.basic_publish(
         exchange=exchange,
@@ -184,17 +193,15 @@ def handle(channel, method, properties, body, *, queue, schemas, profile, enviro
         else perform(task["payload"], environment)
     )
     if "error" in result:
-        print(
-            json.dumps(
-                {
-                    "task_id": task["event_id"],
-                    "operation_id": task["operation_id"],
-                    "queue": queue,
-                    "code": result["error"],
-                }
-            ),
-            flush=True,
-        )
+        record = {
+            "event_id": task["event_id"],
+            "operation_id": task["operation_id"],
+            "queue": queue,
+            "error_code": result["error"],
+        }
+        if exhausted:
+            record["x_death"] = broker_history(properties)
+        print(json.dumps(record, default=str), flush=True)
         if not exhausted and result["error"] not in PERMANENT:
             channel.basic_reject(method.delivery_tag, requeue=False)
             return

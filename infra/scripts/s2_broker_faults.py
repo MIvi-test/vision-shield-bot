@@ -20,9 +20,9 @@ def queue_photo(smoke, image):
 def check_delays(events):
     queues = ["media.tasks.1", "media.tasks.2", "media.tasks.3", "media.exhausted"]
     require([e["queue"] for e in events] == queues, "Unexpected Media retry path")
-    require(len({e["task_id"] for e in events}) == 1, "Task changed on retry")
+    require(len({e["event_id"] for e in events}) == 1, "Task changed on retry")
     require(
-        [e["code"] for e in events]
+        [e["error_code"] for e in events]
         == ["STORAGE_UNAVAILABLE"] * 3 + ["RETRIES_EXHAUSTED"],
         "Unexpected Media failure",
     )
