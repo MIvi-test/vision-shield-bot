@@ -24,8 +24,9 @@ MinIO и RabbitMQ для media и не получает PostgreSQL, Redis или
 uv run --locked --group media pytest -q tests/test_media_decoder.py
 ```
 
-Замеры на контрольном наборе и независимая проверка Dev3/Dev4 нужны для
-приёмки ресурсных лимитов и файловых границ S2-08.
+[Замеры памяти и времени](../../docs/results/s2-media-worker.md#замеры-памяти-и-времени)
+подтвердили лимит контейнера 768 МиБ. Для приёмки файловых границ S2-08
+нужна независимая проверка Dev4.
 
 Аудит зависимостей обнаруживает
 [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9)
