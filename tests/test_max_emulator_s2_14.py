@@ -493,6 +493,21 @@ async def test_budget_reload_and_recreation(client):
     assert sum(r.is_success for r in responses) == 2
 
 
+@pytest.mark.parametrize("phase,expected", [("before_effect", 0), ("after_effect", 1)])
+async def test_retry_after_does_not_identify_publication_phase(client, phase, expected):
+    await channel(client)
+    await install(
+        client,
+        phase=phase,
+        match={"operation": "send_message", "chat_id": CHANNEL},
+        action={"type": "rate_limited", "retry_after": 3},
+    )
+    response = await client.post(SEND, json={"text": "test"})
+    assert response.status_code == 429
+    assert response.headers["Retry-After"] == "3"
+    assert len(await messages(client)) == expected
+
+
 async def test_observe_ttl_and_forced_429(client):
     await install(
         client,

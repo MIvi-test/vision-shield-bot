@@ -2,22 +2,54 @@
 
 import asyncio
 import hashlib
+import json
 import secrets
 import socket
 from contextlib import asynccontextmanager
 
 import httpx
 import uvicorn
+from emulator_fault_models import Profile
+from emulator_models import PERMISSIONS, UploadConfiguration
 from max_emulator import create_app
 from maxapi import Bot
 from maxapi.client.default import DefaultConnectionProperties
 from maxapi.types.input_media import InputMediaBuffer
 
-from .loader import Plan
+from .loader import Invalid, Plan
 
 
 class Violation(Exception):
     """An expected effect or response was not observed."""
+
+
+def initial_state(plan: Plan) -> dict:
+    """The only portable checkpoint is the boundary before step one."""
+    setup = plan.scenario["setup"]
+    return {
+        "version": 1,
+        "user_id": setup["user_id"],
+        "channel": {
+            "chat_id": setup["channel_id"],
+            "owner_id": setup["user_id"],
+            "title": "Scenario",
+            "type": "channel",
+            "permissions": list(PERMISSIONS),
+            "is_admin": True,
+        },
+        "files": [
+            {"name": name, "size": len(data), "sha256": plan.snapshot["fixtures"][name]}
+            for name, data in plan.files.items()
+        ],
+    }
+
+
+def validate_state(plan: Plan, state: dict) -> None:
+    # JSON comparison distinguishes booleans from integers and rejects extra fields.
+    if json.dumps(state, sort_keys=True) != json.dumps(
+        initial_state(plan), sort_keys=True
+    ):
+        raise Invalid("Снимок состояния не соответствует сценарию")
 
 
 @asynccontextmanager
@@ -103,14 +135,64 @@ class Emulator:
             "/channels",
             {"chat_id": self.channel, "owner_id": self.user, "title": "Scenario"},
         )
-        for name, content in self.plan.files.items():
-            response = await self.http.post(
-                "/__test__/files",
-                params={"name": name},
-                headers=self.control,
-                content=content,
-            )
-            self.files[name] = response.raise_for_status().json()["file_id"]
+        for name in self.plan.files:
+            await self.register(name)
+
+    async def register(self, name: str):
+        response = await self.http.post(
+            "/__test__/files",
+            params={"name": name},
+            headers=self.control,
+            content=self.plan.files[name],
+        )
+        self.files[name] = response.raise_for_status().json()["file_id"]
+
+    async def default_configuration(self) -> bool:
+        return await self.api("/fault-profile") == Profile().model_dump(
+            mode="json"
+        ) and await self.api("/configuration") == UploadConfiguration().model_dump(
+            mode="json"
+        )
+
+    async def checkpoint(self) -> dict:
+        state = await self.api("/state")
+        users = (await self.api("/users"))["users"]
+        channels = (await self.api("/channels"))["channels"]
+        files = (await self.api("/files"))["files"]
+        if (
+            len(users) != 1
+            or len(channels) != 1
+            or not await self.default_configuration()
+        ):
+            raise Violation("Неверное начальное состояние эмулятора")
+        counts = {"users": len(users), "channels": len(channels), "files": len(files)}
+        if any(value != counts.get(key, 0) for key, value in state.items()):
+            raise Violation("Снимок доступен только до первого шага")
+        snapshot = {
+            "version": 1,
+            "user_id": users[0]["user_id"],
+            "channel": channels[0],
+            "files": [
+                {key: item[key] for key in ("name", "size", "sha256")} for item in files
+            ],
+        }
+        try:
+            validate_state(self.plan, snapshot)
+        except Invalid as exc:
+            raise Violation("Начальное состояние отличается от сценария") from exc
+        return snapshot
+
+    async def restore(self, snapshot: dict):
+        validate_state(self.plan, snapshot)
+        if (
+            any((await self.api("/state")).values())
+            or not await self.default_configuration()
+        ):
+            raise Violation("Для восстановления нужен чистый эмулятор")
+        await self.api("/users", {"user_id": snapshot["user_id"]})
+        await self.api("/channels", snapshot["channel"])
+        for item in snapshot["files"]:
+            await self.register(item["name"])
 
     async def history(self):
         result = await self.api(f"/channels/{self.channel}/messages?count=100")
