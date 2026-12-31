@@ -74,7 +74,10 @@ def rgb(image: Image.Image) -> Image.Image:
         )
         transform = srgb_transform(icc, source.mode)
         if transform is not None:
-            image = ImageCms.applyTransform(source, transform)
+            converted = ImageCms.applyTransform(source, transform)
+            if converted is None:
+                raise Rejected("CORRUPTED_IMAGE")
+            image = converted
         elif source.mode in {"RGB", "L"}:
             # Without a usable profile these pixels are treated as sRGB.
             image = source.convert("RGB")

@@ -7,6 +7,7 @@ See docs/results/s2-media-worker.md for the full commands.
 
 import argparse
 import hashlib
+import importlib
 import json
 import os
 import statistics
@@ -15,6 +16,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 CGROUP = Path("/sys/fs/cgroup")
@@ -59,7 +61,7 @@ def prepare(target: Path):
     square = smooth.resize((5000, 5000))
     # Fine noise compresses badly and approaches the 10 MiB file limit.
     noisy = Image.merge("RGB", [Image.effect_noise((5000, 5000), 30)] * 3)
-    files = {
+    files: dict[str, tuple[Image.Image, dict[str, Any]]] = {
         "25mp.jpg": (smooth, {"quality": 90}),
         "25mp-icc-rotated.jpg": (
             smooth,
@@ -182,7 +184,7 @@ def summary(name: str, rows: list[dict]):
 
 def run(folders: list[Path], repeats: int, output: Path):
     sys.path.insert(0, str(CODE))
-    import worker
+    worker: Any = importlib.import_module("worker")
 
     _, profile = worker.load_contracts()
     report = {

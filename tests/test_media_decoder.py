@@ -141,7 +141,9 @@ def test_valid_icc_profile_is_still_converted(tmp_path):
     Image.new("RGB", (800, 600), "red").save(source, format="JPEG", icc_profile=swapped)
     decode(source, output)
     with Image.open(output) as clean:
-        red, green, _ = clean.getpixel((0, 0))
+        pixel = clean.getpixel((0, 0))
+    assert isinstance(pixel, tuple)
+    red, green, _ = pixel
     assert green > 200 > 60 > red
 
 

@@ -9,12 +9,14 @@ from uuid import UUID, uuid5
 
 import pika
 import pytest
+from pika.exceptions import NackError
 
 ROOT = Path(__file__).parents[1]
 EXAMPLE = ROOT / "packages/contracts/events/examples/media.requested.webp.json"
 spec = importlib.util.spec_from_file_location(
     "media_worker", ROOT / "apps/media-worker/worker.py"
 )
+assert spec and spec.loader
 worker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(worker)
 SCHEMAS, PROFILE = worker.load_contracts()
@@ -67,8 +69,8 @@ def test_unconfirmed_result_keeps_the_task(monkeypatch):
         Mock(return_value={"reason": "CORRUPTED_IMAGE", "detected_format": "jpeg"}),
     )
     channel = Mock()
-    channel.basic_publish.side_effect = pika.exceptions.NackError([])
-    with pytest.raises(pika.exceptions.NackError):
+    channel.basic_publish.side_effect = NackError([])
+    with pytest.raises(NackError):
         worker.handle(
             channel,
             Mock(delivery_tag=7),
