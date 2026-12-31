@@ -37,13 +37,31 @@ def detected_format(data: bytes) -> str:
 
 def frame_complete(data: bytes, kind: str) -> bool:
     if kind == "jpeg":
-        return data.endswith(b"\xff\xd9")
+        # Phones append data such as a motion video after the final marker.
+        # Pillow itself reports a truncated JPEG while decoding.
+        return True
     if kind == "png":
         return data.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82")
     return int.from_bytes(data[4:8], "little") + 8 == len(data)
 
 
+def srgb_transform(icc: bytes, mode: str) -> ImageCms.ImageCmsTransform | None:
+    """Return None when the embedded profile cannot describe these pixels."""
+    try:
+        return ImageCms.buildTransform(
+            ImageCms.ImageCmsProfile(io.BytesIO(icc)),
+            ImageCms.createProfile("sRGB"),
+            mode,
+            "RGB",
+        )
+    except ImageCms.PyCMSError, OSError:
+        return None
+
+
 def rgb(image: Image.Image) -> Image.Image:
+    if image.mode == "I;16":
+        # A direct conversion clips 16-bit samples to white.
+        image = image.point(lambda sample: sample / 256, "L")
     alpha = (
         image.convert("RGBA").getchannel("A")
         if ("A" in image.getbands() or "transparency" in image.info)
@@ -54,15 +72,17 @@ def rgb(image: Image.Image) -> Image.Image:
         source = (
             image if image.mode in {"RGB", "CMYK", "L", "LAB"} else image.convert("RGB")
         )
-        converted = ImageCms.profileToProfile(
-            source,
-            ImageCms.ImageCmsProfile(io.BytesIO(icc)),
-            ImageCms.createProfile("sRGB"),
-            outputMode="RGB",
-        )
-        if converted is None:
+        transform = srgb_transform(icc, source.mode)
+        if transform is not None:
+            converted = ImageCms.applyTransform(source, transform)
+            if converted is None:
+                raise Rejected("CORRUPTED_IMAGE")
+            image = converted
+        elif source.mode in {"RGB", "L"}:
+            # Without a usable profile these pixels are treated as sRGB.
+            image = source.convert("RGB")
+        else:
             raise Rejected("CORRUPTED_IMAGE")
-        image = converted
     else:
         image = image.convert("RGB")
     if alpha is not None:
@@ -94,12 +114,15 @@ def decode(data: bytes, kind: str, profile: dict, output: Path) -> dict:
             if getattr(source, "n_frames", 1) != 1:
                 raise Rejected("ANIMATED_IMAGE")
             source.verify()
+        del source  # The WebP decoder keeps its canvas until it is released.
         with Image.open(io.BytesIO(data), formats=formats) as source:
             orientation = source.getexif().get(274)
             orientation = (
                 orientation if type(orientation) is int and 1 <= orientation <= 8 else 1
             )
-            clean = rgb(ImageOps.exif_transpose(source))
+            # In place: a copy would push large valid files over the memory limit.
+            ImageOps.exif_transpose(source, in_place=True)
+            clean = rgb(source)
         edge = profile["output"]["max_side_px"]
         clean.thumbnail((edge, edge), Image.Resampling.LANCZOS)
     except Image.DecompressionBombError, Image.DecompressionBombWarning:
