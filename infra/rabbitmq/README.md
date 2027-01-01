@@ -184,7 +184,9 @@ Bootstrap проверяет точный набор policies и bindings, а и
 uv run --locked python infra/scripts/smoke_rabbitmq.py
 ```
 
-Диагностика сохраняется в `tmp/rabbitmq-smoke/`. Скрипт проверяет
+В CI это отдельное задание `RabbitMQ smoke`. Диагностика доступна
+в артефакте `rabbitmq-smoke-*`, локально в `tmp/rabbitmq-smoke/`.
+Скрипт проверяет
 маршрутизацию, ACL, штатные отказы, разрыв соединения до ACK и восстановление
 маршрута DLX. Реальные обработчики принимаются в S2-10.
 

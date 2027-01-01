@@ -13,7 +13,8 @@ Dev1 выполнил S1-02: реализованы проверки Python, с�
 ## Проверки CI
 
 Workflow `.github/workflows/ci.yml` запускается на каждый push и PR,
-а также вручную. Имена проверок: `Python checks`, `Compose smoke` и `Frontend build`.
+а также вручную. В нём независимо запускаются `Python checks`, `RabbitMQ smoke`,
+`Compose smoke`, `Pipeline Compose smoke` и `Frontend build`.
 Gitleaks работает отдельным workflow с именем проверки `Gitleaks`.
 Workflow `.github/workflows/security.yml` добавляет `Dependency audit`,
 `CodeQL (python)`, `CodeQL (actions)` и `CodeQL (javascript-typescript)`
@@ -66,6 +67,10 @@ stub и удаляет свои контейнеры, сеть и теги об�
 в одном PR. CI использует `uv sync --locked`: рассинхронизация этих файлов
 приводит к ошибке. CI поднимает PostgreSQL 18 для Backend-тестов.
 Остальные сервисы и их проверки подключаются по мере реализации.
+
+`RabbitMQ smoke` проверяет [повторы и восстановление маршрута DLX](infra/rabbitmq/README.md)
+на отдельном брокере. Сборка приложений может идти одновременно с ожиданием
+повторной доставки.
 
 `Compose smoke` собирает Backend/эмулятор и запускает одноразовый стенд
 с PostgreSQL/RabbitMQ. Проверяется текущий сценарий согласий/заявок,
