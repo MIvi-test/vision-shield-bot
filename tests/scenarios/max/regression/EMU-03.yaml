@@ -1,0 +1,36 @@
+version: 1
+id: EMU-03
+description: Два одинаковых таймаута до и после публикации дают один пост
+target: emulator
+timeout_ms: 10000
+setup:
+  user_id: 2001
+  channel_id: -5001
+  fixtures: [seedling.png]
+steps:
+  - action: upload_photo
+    params: {fixture: seedling.png, ref: photo}
+  - action: install_fault
+    params:
+      id: before
+      enabled: true
+      match: {operation: send_message}
+      phase: before_effect
+      max_triggers: 1
+      action: {type: timeout, delay_ms: 450}
+  - action: publish_photo
+    params: {ref: photo, request_timeout_ms: 150, expected_error: timeout, expect_post: false}
+  - action: install_fault
+    params:
+      id: after
+      enabled: true
+      match: {operation: send_message}
+      phase: after_effect
+      max_triggers: 1
+      action: {type: timeout, delay_ms: 450}
+  - action: publish_photo
+    params: {ref: photo, request_timeout_ms: 150, expected_error: timeout, expect_post: true}
+assertions:
+  - {observation: faults.before.triggered, op: eq, value: 1}
+  - {observation: faults.after.triggered, op: eq, value: 1}
+  - {observation: channel.posts_count, op: eq, value: 1}

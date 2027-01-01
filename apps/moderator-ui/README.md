@@ -52,9 +52,9 @@ Node и npm отсутствуют в runtime.
 ### Запуск через Compose
 
 Из корня репозитория подготовьте `.env` по
-[инструкции стенда](../../../docs/operations.md#локальный-compose-s1-03).
-Compose требует заполненные `POSTGRES_PASSWORD` и `RABBITMQ_PASSWORD`
-даже при запуске только панели, поскольку проверяет подстановки всего файла.
+[инструкции стенда](../../docs/operations.md#локальный-compose-s1-03).
+Заполните все обязательные переменные из инструкции. Даже при запуске
+только панели Compose проверяет подстановки всего файла.
 
 ```bash
 docker compose up --build -d --wait moderator-ui
@@ -153,5 +153,5 @@ python3 infra/scripts/smoke_moderator_ui.py
 кеширование, заголовки, передачу API/webhook-запросов и конфигурацию HTTPS.
 Свои контейнеры, сеть и теги образов удаляет после проверки; кеш сборки остаётся.
 
-Архитектура и границы компонентов — [docs/ARCHITECTURE.md](../../../docs/ARCHITECTURE.md).
-Контракт API панели — [packages/contracts/api/openapi.yaml](../../../packages/contracts/api/openapi.yaml).
+Архитектура и границы компонентов — [docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md).
+Контракт API панели — [packages/contracts/api/openapi.yaml](../../packages/contracts/api/openapi.yaml).

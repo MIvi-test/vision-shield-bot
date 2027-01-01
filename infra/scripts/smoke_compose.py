@@ -33,6 +33,7 @@ class ComposeSmoke:
     def __init__(
         self, work: Path, artifacts: Path, *, panel: bool = False, browser: bool = False
     ):
+        self.started_at = str(int(time.time()))
         self.panel = panel
         self.browser = browser
         self.project = f"vision-shield-smoke-{secrets.token_hex(6)}"
@@ -553,7 +554,41 @@ class ComposeSmoke:
         )
         return "http://" + address
 
+    def container_exits(self) -> None:
+        # A restarted container can look healthy in ps. Keep only lifecycle data.
+        result = subprocess.run(
+            [
+                self.command[0],
+                "events",
+                "--since",
+                self.started_at,
+                "--until",
+                str(int(time.time())),
+                "--filter",
+                f"label=com.docker.compose.project={self.project}",
+                "--filter",
+                "type=container",
+                "--filter",
+                "event=oom",
+                "--filter",
+                "event=die",
+                "--format",
+                "{{.Time}} {{.Actor.Attributes.name}} {{.Action}} {{.Actor.Attributes.exitCode}}",
+            ],
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        )
+        (self.artifacts / "exits.log").write_text(self.redact(result.stdout))
+
     def diagnostics(self) -> None:
+        try:
+            self.container_exits()
+        except (OSError, subprocess.SubprocessError) as exc:
+            (self.artifacts / "exits.log").write_text(type(exc).__name__ + "\n")
+
         for name, args in (
             ("services.json", ("ps", "-a", "--format", "json")),
             ("services.log", ("logs", "--no-color", "--timestamps", "--tail", "500")),

@@ -1,12 +1,16 @@
 """Application entry point for the local MAX emulator."""
 
 import os
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Mapping
 from contextlib import asynccontextmanager
+from pathlib import Path
 from secrets import compare_digest
 from typing import Annotated, Any
 from urllib.parse import urlsplit
 
+from emulator_fault_api import ProfileBodyLimit, fault_router
+from emulator_fault_store import encode_profile, load_profile
+from emulator_faults import Engine
 from emulator_management import management_router
 from emulator_max_api import bot_router, file_router
 from emulator_models import ErrorResponse, MaxError
@@ -56,9 +60,10 @@ def create_app(
     management_token: str | None = None,
     public_origin: str | None = None,
     witness_origin: str | None = None,
+    environment: Mapping[str, str] = os.environ,
 ) -> FastAPI:
-    expected_token = token or os.environ.get("MAX_EMULATOR_TOKEN")
-    control_token = management_token or os.environ.get("MAX_EMULATOR_MANAGEMENT_TOKEN")
+    expected_token = token or environment.get("MAX_EMULATOR_TOKEN")
+    control_token = management_token or environment.get("MAX_EMULATOR_MANAGEMENT_TOKEN")
     if not expected_token:
         raise ValueError("Set MAX_EMULATOR_TOKEN")
     if not control_token:
@@ -66,15 +71,24 @@ def create_app(
     if control_token == expected_token:
         raise ValueError("MAX Bot API and management credentials must differ")
     origin = _validate_origin(
-        public_origin or os.environ.get("MAX_EMULATOR_PUBLIC_ORIGIN"),
+        public_origin or environment.get("MAX_EMULATOR_PUBLIC_ORIGIN"),
         "MAX_EMULATOR_PUBLIC_ORIGIN",
     )
     witness = _validate_origin(
-        witness_origin or os.environ.get("MAX_EMULATOR_WITNESS_ORIGIN"),
+        witness_origin or environment.get("MAX_EMULATOR_WITNESS_ORIGIN"),
         "MAX_EMULATOR_WITNESS_ORIGIN",
     )
     if origin is None:
         raise ValueError("Set MAX_EMULATOR_PUBLIC_ORIGIN")
+    engine = Engine()
+    filename = environment.get("MAX_EMULATOR_PROFILE")
+    path = Path(filename) if filename else None
+    if environment.get("MAX_EMULATOR_LOAD_PROFILE") == "1":
+        if path is None:
+            raise ValueError("Set MAX_EMULATOR_PROFILE")
+        initial = load_profile(path)
+        encode_profile(initial)
+        engine.install(initial)
     state = State(witness_origin=witness)
     bot_auth = _authorization(expected_token, "EmulatorToken", "Authorization")
     management_auth = _authorization(
@@ -93,6 +107,8 @@ def create_app(
         lifespan=lifespan,
         responses={401: {"model": ErrorResponse}, 422: {"model": ErrorResponse}},
     )
+
+    app.add_middleware(ProfileBodyLimit)
 
     @app.exception_handler(MaxError)
     async def max_error_handler(request: Request, error: MaxError):
@@ -118,7 +134,9 @@ def create_app(
             status_code=422,
         )
 
-    app.include_router(bot_router(state, bot_auth, origin))
-    app.include_router(file_router(state, origin))
-    app.include_router(management_router(state, management_auth, origin))
+    app.include_router(bot_router(state, bot_auth, origin, engine))
+    app.include_router(file_router(state, origin, engine))
+    management = management_router(state, management_auth, origin)
+    management.include_router(fault_router(engine, path))
+    app.include_router(management)
     return app
